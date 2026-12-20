@@ -59,7 +59,7 @@ public final class GhosttyMoreBottomSheetDialog {
         mTerminalView = terminalView;
         mPreferences = preferences;
 
-        mDialog = new BottomSheetDialog(activity);
+        mDialog = new BottomSheetDialog(activity, R.style.Theme_Ghostty_BottomSheetDialog);
         View view = LayoutInflater.from(activity).inflate(R.layout.dialog_ghostty_more_bottom_sheet, null);
         mDialog.setContentView(view);
         GhosttySheetStyle.apply(mDialog, view, true);

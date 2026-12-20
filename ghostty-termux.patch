@@ -5731,6 +5731,34 @@ index cbd2992..a2518cf 100644
      <!ENTITY TERMUX_API_APP_NAME "Termux:API">
      <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
      <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+diff --git a/app/src/main/res/values/styles.xml b/app/src/main/res/values/styles.xml
+index bfcfd47..e66b310 100644
+--- a/app/src/main/res/values/styles.xml
++++ b/app/src/main/res/values/styles.xml
+@@ -14,4 +14,23 @@
+         <item name="android:textColor">@color/white</item>
+     </style>
+ 
++    <style name="Theme.Ghostty.BottomSheetDialog" parent="@style/Theme.MaterialComponents.BottomSheetDialog">
++        <item name="android:windowIsFloating">false</item>
++        <item name="android:windowBackground">@android:color/transparent</item>
++        <item name="android:colorBackground">@android:color/transparent</item>
++        <item name="android:backgroundDimEnabled">true</item>
++        <item name="android:backgroundDimAmount">0.55</item>
++        <item name="android:statusBarColor">@android:color/transparent</item>
++        <item name="android:navigationBarColor">#141414</item>
++        <item name="android:windowTranslucentStatus">false</item>
++        <item name="android:windowTranslucentNavigation">false</item>
++        <item name="bottomSheetStyle">@style/Widget.Ghostty.BottomSheetModal</item>
++    </style>
++
++    <style name="Widget.Ghostty.BottomSheetModal" parent="@style/Widget.Design.BottomSheet.Modal">
++        <item name="android:background">@android:color/transparent</item>
++        <item name="backgroundTint">@android:color/transparent</item>
++        <item name="android:elevation">0dp</item>
++    </style>
++
+ </resources>
 diff --git a/app/src/main/res/xml/shortcuts.xml b/app/src/main/res/xml/shortcuts.xml
 index dcd8d34..65211b1 100644
 --- a/app/src/main/res/xml/shortcuts.xml

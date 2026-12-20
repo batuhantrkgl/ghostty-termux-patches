@@ -6,6 +6,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewOutlineProvider;
+import android.view.ViewParent;
 import android.view.Window;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
@@ -38,11 +39,11 @@ public final class GhosttySheetStyle {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setDimAmount(0.55f);
+            window.setStatusBarColor(Color.TRANSPARENT);
             window.setNavigationBarColor(SHEET_SURFACE_COLOR);
         }
 
-        // Clip the content view cleanly to the exact same 24dp top corner radius
-        // so no square background or inner child ever bleeds past the rounded corners.
+        // Clip the content view cleanly to the exact same 24dp top corner radius.
         final float radiusPx = TOP_CORNER_RADIUS_DP * contentView.getResources().getDisplayMetrics().density;
         contentView.setBackgroundResource(R.drawable.bg_bottom_sheet_dark);
         contentView.setOutlineProvider(new ViewOutlineProvider() {
@@ -53,18 +54,42 @@ public final class GhosttySheetStyle {
         });
         contentView.setClipToOutline(true);
 
+        stripContainerBackgrounds(dialog, draggable);
+
+        // Re-strip after dialog is laid out and animate the sheet container (not inner contentView)
+        // so contentView never slides away from its container corners.
+        dialog.setOnShowListener(d -> {
+            View sheet = stripContainerBackgrounds(dialog, draggable);
+            View target = (sheet != null) ? sheet : contentView;
+            float dp = contentView.getResources().getDisplayMetrics().density;
+            target.setTranslationY(ENTER_TRANSLATION_DP * dp);
+            target.setAlpha(0f);
+            Interpolator interp = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
+                ? new PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
+                : new DecelerateInterpolator();
+            target.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(ENTER_DURATION_MS)
+                .setInterpolator(interp)
+                .start();
+        });
+    }
+
+    private static View stripContainerBackgrounds(@NonNull BottomSheetDialog dialog, boolean draggable) {
         View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
         if (sheet != null) {
-            // Strip Material's default tinted rounded shape drawable & elevation shadow
-            // which otherwise render as a mismatched second rounded layer behind the content.
             sheet.setBackground(null);
             sheet.setBackgroundTintList(null);
             sheet.setElevation(0f);
             sheet.setPadding(0, 0, 0, 0);
 
-            if (sheet.getParent() instanceof View) {
-                View parent = (View) sheet.getParent();
-                parent.setBackgroundColor(Color.TRANSPARENT);
+            ViewParent p = sheet.getParent();
+            while (p instanceof View) {
+                View pv = (View) p;
+                pv.setBackground(null);
+                pv.setBackgroundColor(Color.TRANSPARENT);
+                p = pv.getParent();
             }
 
             BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(sheet);
@@ -72,21 +97,6 @@ public final class GhosttySheetStyle {
             behavior.setSkipCollapsed(true);
             behavior.setDraggable(draggable);
         }
-
-        // Smooth entrance animation (M3 emphasized decelerate)
-        dialog.setOnShowListener(d -> {
-            float dp = contentView.getResources().getDisplayMetrics().density;
-            contentView.setTranslationY(ENTER_TRANSLATION_DP * dp);
-            contentView.setAlpha(0f);
-            Interpolator interp = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
-                ? new PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
-                : new DecelerateInterpolator();
-            contentView.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .setDuration(ENTER_DURATION_MS)
-                .setInterpolator(interp)
-                .start();
-        });
+        return sheet;
     }
 }

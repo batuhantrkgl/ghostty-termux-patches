@@ -63,7 +63,7 @@ public final class BootstrapBottomSheetDialog {
         mActivity = activity;
         mWhenDone = whenDone;
 
-        mDialog = new BottomSheetDialog(activity);
+        mDialog = new BottomSheetDialog(activity, R.style.Theme_Ghostty_BottomSheetDialog);
         View view = LayoutInflater.from(activity).inflate(R.layout.dialog_bootstrap_bottom_sheet, null);
         mDialog.setContentView(view);
         mDialog.setCancelable(false);
