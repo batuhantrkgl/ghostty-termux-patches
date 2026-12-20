@@ -32,12 +32,17 @@ flowchart LR
 | **Managed session backend** | `terminal-emulator/src/main/java/com/termux/terminal/GhosttyTerminalBackend.java` | Thread-safe (`synchronized`) wrapper per session. Safely probes `isAvailable()` so JVM unit tests work without `libtermux-ghostty.so`. |
 | **Key encoding** | `terminal-emulator/src/main/java/com/termux/terminal/GhosttyKeyMapper.java` | Translates Android `KeyEvent` keycodes & modifiers into `GhosttyKey` enum values and calls `encodeKey`. |
 | **Renderer interface** | `terminal-view/src/main/java/com/termux/view/ITerminalRenderer.java` | Surface abstraction (`Canvas` now; future GLES/Vulkan backend). |
-| **Canvas renderer** | `terminal-view/src/main/java/com/termux/view/GhosttyCanvasRenderer.java` | Consumes `nativeRenderUpdate` flat buffers, draws RGB/palette colors, text styles, wide/grapheme cells, cursor, selection, and Kitty graphics RGBA8888 placements. |
+| **Canvas renderer** | `terminal-view/src/main/java/com/termux/view/GhosttyCanvasRenderer.java` | Zero-alloc `char[]` run-batched `Canvas` renderer with coalesced background rects, cached paint state, full RGB/palette colors, text styles, wide/grapheme cells, cursor, selection, and Kitty graphics RGBA8888 placements. |
+| **GL renderer foundation** | `terminal-view/src/main/java/com/termux/view/GhosttyGlRenderer.java` & `GhosttyGlMath.java` | Optional OpenGL ES `GLSurfaceView.Renderer` foundation with GLES 2.0-compatible shaders, frame texture compositing, CRT scanline & phosphor glow uniforms, and pure-Java math/vertex helpers. |
 | **Config & themes** | `app/src/main/java/com/termux/app/ghostty/GhosttyConfig.java` | Parses `~/.config/ghostty/config` and resolves theme files (user themes dir first, then `assets/ghostty/themes/`). |
 | **Onboarding UI** | `app/src/main/java/com/termux/app/BootstrapBottomSheetDialog.java` | 2-page `BottomSheetDialog` for bootstrap installation (Page 1) and optional `pkg` update (Page 2) with live monospace logs. |
 | **Settings & Theme UI** | `app/src/main/java/com/termux/app/ghostty/GhosttySettingsBottomSheetDialog.java` & `GhosttyConfigWriter.java` | Live bottom-sheet settings & theme picker that updates `~/.config/ghostty/config` in place (preserving comments/unknown keys) and triggers live reload. |
 | **Notifications** | `app/src/main/java/com/termux/app/ghostty/GhosttyNotificationHelper.java` | Manages `"Ghostty Sessions"` (`InboxStyle`, Wake Lock / New Session / Exit) and `"Ghostty Alerts"` (throttled bell & background exit alerts). |
-| **Unit tests** | `app/src/test/java/com/termux/app/ghostty/*Test.java` & `terminal-emulator/src/test/java/com/termux/terminal/Ghostty*Test.java` | 118 JVM unit tests covering config parsing/writing, key mapping, native ABI invariants, notifications, URL extraction, and JVM safety. |
+| **Theme & sheet chrome** | `app/src/main/java/com/termux/app/ghostty/GhosttyThemePalette.java` & `GhosttySheetStyle.java` | Derives UI chrome colors from active `GhosttyConfig` (dark & light themes), applies transparent `Theme.Ghostty.BottomSheetDialog`, strips Material halos, clips 24dp top corners, and runs M3 entrance animations. |
+| **Command Palette & Profiles** | `app/src/main/java/com/termux/app/ghostty/GhosttyCommandPaletteDialog.java`, `GhosttyFuzzyMatcher.java`, `GhosttyProfiles.java` | Fuzzy search across actions, themes, sessions, and tab-delimited SSH/quick-command profiles (`~/.config/ghostty/profiles.conf`). |
+| **In-terminal Find** | `app/src/main/java/com/termux/app/ghostty/GhosttyFindDialog.java` | Case-insensitive grid search with match stepping (`↑`/`↓`) and 1-tap line copy backed by `GhosttyTerminalBackend.findMatches(...)`. |
+| **Sessions & More sheets** | `app/src/main/java/com/termux/app/ghostty/GhosttySessionsBottomSheetDialog.java` & `GhosttyMoreBottomSheetDialog.java` | Replace legacy left-edge swipe drawer (fixing Android back-gesture conflicts) and stock context menu. |
+| **Unit tests** | `app/src/test/java/com/termux/app/ghostty/*Test.java`, `terminal-emulator/src/test/java/com/termux/terminal/Ghostty*Test.java`, `terminal-view/src/test/java/com/termux/view/GhosttyGlMathTest.java` | **139 JVM unit tests** across all 3 modules covering config parsing/writing, theme palette, fuzzy matching, profiles, key mapping, native ABI invariants, notifications, URL extraction, find matching, and GL math. |
 
 ## JNI Render Snapshot Contract
 
@@ -80,4 +85,16 @@ Building with `-PtermuxPackageName=<custom.id>` lets Ghostty install alongside s
 - **Supported ABIs**: `arm64-v8a` and `x86_64` only (`minSdkVersion 24`, `compileSdkVersion 36`, `targetSdkVersion 28`, `ndkVersion 27.3.13750724`).
 - **Prebuilt `libghostty-vt.a`**: Built via `ghostty-vt-android/build_libghostty_vt.sh` using Zig `0.17.0` (`-Demit-lib-vt -Dcpu=baseline -Doptimize=ReleaseFast`) and NDK `27.3.13750724`.
 - **Android APK build**: Uses Gradle + CMake (`terminal-emulator/src/main/cpp/CMakeLists.txt`). Split APKs enabled for `arm64-v8a` and `x86_64` (`universalApk false`).
-- **Buildkite CI**: Pipeline `batuhantrkgl/ghostty-termux` (`.buildkite/pipeline.yml` + `tools/ci_build.sh`) clones `termux/termux-app` at `BASE_COMMIT.txt`, applies `ghostty-termux.patch` and `untracked/`, runs `:terminal-emulator:testDebugUnitTest :app:testDebugUnitTest` and `:app:assembleDebug` inside `ghcr.io/cirruslabs/android-sdk:35`, and uploads `dist/*.apk`.
+- **Buildkite CI**: Pipeline `batuhantrkgl/ghostty-termux` (`.buildkite/pipeline.yml` + `tools/ci_build.sh`) clones `termux/termux-app` at `BASE_COMMIT.txt`, applies `ghostty-termux.patch` and `untracked/`, runs `:terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest` and `:app:assembleDebug` (or `:app:assembleRelease` when `RELEASE_BUILD=1`) inside `ghcr.io/cirruslabs/android-sdk:35`, and uploads `dist/*.apk`.
+
+## Performance Characteristics (Measured On-Device)
+
+After replacing per-frame `String` snapshots with lazy `System.arraycopy` snapshots in `GhosttyTerminalBackend`, coalescing background rects + run-batching `char[]` `drawText` in `GhosttyCanvasRenderer`, and pacing `TerminalSession.notifyScreenUpdate()` to `16 ms` (`~60 Hz`):
+
+| Metric | Baseline (Build #12) | Build #13 (Batching) | Build #15 (+16 ms Pacing) |
+|---|---|---|---|
+| Frame time (p50 / p90 / p95) | `38 / 69 / 113 ms` | `15 / 25 / 53 ms` | **`15 / 22 / 36 ms`** |
+| Janky frames (legacy) | `53.94%` (`55.47%`) | `41.51%` (`32.08%`) | **`28.63%` (`24.19%`)** |
+| Slow issue draw commands | `861 / 2,158` | `1 / 212` | **`4 / 248`** |
+| CPU (`com.termux`) | `62.0%` | `24.1%` | **`24.1%`** |
+| TOTAL PSS RAM | `99.4 MB` | `73.2 MB` | **`71.5 MB`** |

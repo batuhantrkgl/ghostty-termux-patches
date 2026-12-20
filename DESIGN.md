@@ -96,3 +96,27 @@ First-run setup replaces raw blocking progress dialogs with a non-dismissible 2-
 - **Copy/Selection**: `TextSelectionCursorController` and `TerminalView.getText()` read directly from `GhosttyTerminalBackend` when active (with single-line right-to-left `x1`/`x2` swap handling).
 - **Clickable URLs**: Single-tapping an `http://` or `https://` URL opens it via `Intent.ACTION_VIEW` (enclosing brackets/quotes and trailing punctuation trimmed).
 - **Scrollbar Sync**: `TerminalView.computeVerticalScroll*` reads directly from `GhosttyTerminalBackend.getScrollbar(...)`.
+
+## Extra Keys Bar (`ExtraKeysView`)
+
+- **Flat borderless Ghostty style**: Bar and idle keys share the exact active theme background color with zero idle borders or two-tone contrast.
+- **Active/locked feedback**: Subtle rounded pill highlight appears only on press or when `CTRL`/`ALT`/`SHIFT`/`FN` is active/locked (bold monospace text).
+- **Compact layout**: `37.5dp` row height with `2dp` gaps, balanced 8-key rows including **`≡` (`DRAWER`)** to open the Sessions BottomSheet and **`KEYBOARD`**.
+- **Swipe-up popups**: Matching rounded pill bubble with accent border and elevation.
+
+## Modal BottomSheet System (`GhosttySheetStyle`)
+
+- All 4+ sheets (`Bootstrap`, `Settings`, `Sessions`, `More`, `Command Palette`, `Find`) use `Theme.Ghostty.BottomSheetDialog` (transparent window/container, `0dp` elevation) and strip all ancestor backgrounds in `onShow`.
+- `GhosttyThemePalette` adapts sheet surface, card, border, text, accent, and light/dark system bar icons dynamically to both dark and light themes.
+- Crisp 24dp top corner clipping via `ViewOutlineProvider` and M3 emphasized-decelerate slide + fade entrance animation (`240ms`) on the outer sheet container.
+- First-launch `BootstrapBottomSheetDialog` uses TokyoNight `#7AA2F7` primary pill buttons (`#0F141E` text), `#1E222A` / `#2E3440` secondary pills, evenly symmetric margins, and solid rounded pill page indicator dots.
+
+## Command Palette, Profiles & Find
+
+- **Command Palette** (`Ctrl+Alt+O` / More menu): fuzzy search across actions, open sessions, all 8 themes (1-tap live switch), and saved profiles.
+- **Profiles** (`~/.config/ghostty/profiles.conf`, `name<TAB>command`): editable in `nano` from the palette and launchable in 1 tap.
+- **Find** (`Ctrl+Alt+F` / More menu): case-insensitive grid search with match count, `↑`/`↓` stepping, and 1-tap line copy.
+
+## Branding
+
+- All notification and app shortcut icons use Ghostty's rounded-terminal and Tabler vector icons (`ic_tabler_terminal_2`, `ic_tabler_plus`, `ic_tabler_settings`, updated `ic_service_notification.xml`).

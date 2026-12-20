@@ -60,8 +60,8 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 ## Standard Verification Commands (on an Android SDK host)
 
 ```sh
-# JVM unit tests (118 Ghostty tests across both modules)
-./gradlew :terminal-emulator:testDebugUnitTest :app:testDebugUnitTest
+# JVM unit tests (139 Ghostty tests across all 3 modules)
+./gradlew :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest
 
 # Debug APK build (split ABIs: arm64-v8a, x86_64)
 ./gradlew :app:assembleDebug
