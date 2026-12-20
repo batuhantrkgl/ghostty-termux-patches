@@ -81,25 +81,6 @@ index 7365abb..ee40599 100644
 +    public void onClipboardWrite(int, java.lang.String, byte[]);
 +    public void onPwdChanged(java.lang.String);
 +}
-diff --git a/app/src/main/cpp/Android.mk b/app/src/main/cpp/Android.mk
-index d013e2e..1c4c81e 100644
---- a/app/src/main/cpp/Android.mk
-+++ b/app/src/main/cpp/Android.mk
-@@ -1,5 +1,14 @@
- LOCAL_PATH:= $(call my-dir)
-+
- include $(CLEAR_VARS)
- LOCAL_MODULE := libtermux-bootstrap
- LOCAL_SRC_FILES := termux-bootstrap-zip.S termux-bootstrap.c
- include $(BUILD_SHARED_LIBRARY)
-+
-+include $(CLEAR_VARS)
-+LOCAL_MODULE := dpkg-ghostty
-+LOCAL_MODULE_FILENAME := libdpkg-ghostty.so
-+LOCAL_SRC_FILES := dpkg_ghostty.c
-+LOCAL_CFLAGS := -O2 -Wall -Wextra -fPIE
-+LOCAL_LDFLAGS := -pie
-+include $(BUILD_EXECUTABLE)
 diff --git a/app/src/main/java/com/termux/app/RunCommandService.java b/app/src/main/java/com/termux/app/RunCommandService.java
 index 4f19afe..3170a1a 100644
 --- a/app/src/main/java/com/termux/app/RunCommandService.java
