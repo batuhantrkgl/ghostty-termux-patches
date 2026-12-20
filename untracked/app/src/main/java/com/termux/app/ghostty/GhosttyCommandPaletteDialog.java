@@ -127,6 +127,8 @@ public final class GhosttyCommandPaletteDialog {
             mActivity::showSessionsSheet));
         mAllEntries.add(new Entry("ACTION", "Ghostty Settings", "Themes, font size, opacity, cursor",
             () -> new GhosttySettingsBottomSheetDialog(mActivity, mSessionClient::checkForFontAndColors).show()));
+        mAllEntries.add(new Entry("ACTION", "Check for Updates", "Query GitHub Releases for newer build",
+            () -> GhosttyUpdateChecker.checkNow(mActivity)));
         mAllEntries.add(new Entry("ACTION", "More Actions", "URLs, transcript, reset, kill process",
             mActivity::showMoreSheet));
         mAllEntries.add(new Entry("ACTION", "Find in Terminal", "Search visible output",

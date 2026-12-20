@@ -40,6 +40,11 @@ if [[ -f app/src/main/cpp/dpkg_ghostty.c && -x "${NDK_BIN}/aarch64-linux-android
   ls -lh app/src/main/jniLibs/*/libdpkg-ghostty.so
 fi
 
+if [[ -f /workspace/tools/test_dpkg_ghostty.sh ]]; then
+  echo "==> Running native C dpkg-ghostty end-to-end test suite"
+  bash /workspace/tools/test_dpkg_ghostty.sh
+fi
+
 echo "==> Running unit tests (:terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest)"
 chmod +x ./gradlew
 ./gradlew "${GRADLE_ARGS[@]}" :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest

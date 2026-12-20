@@ -721,10 +721,13 @@ int main(int argc, char **argv) {
     snprintf(g_cache, sizeof(g_cache), "%s", OLD_CACHE);
     snprintf(g_admindir, sizeof(g_admindir), "%s/var/lib/dpkg", g_prefix);
 
-    /* Derive cache dir from prefix (<app>/files/usr -> <app>/cache) */
-    char *files_pos = strstr(g_prefix, "/files/usr");
-    if (files_pos) {
-        size_t base_len = (size_t)(files_pos - g_prefix);
+    /* Derive cache dir from prefix suffix (<app>/files/usr -> <app>/cache) */
+    size_t plen = strlen(g_prefix);
+    while (plen > 1 && g_prefix[plen - 1] == '/') g_prefix[--plen] = '\0';
+    const char *suffix = "/files/usr";
+    size_t slen = strlen(suffix);
+    if (plen > slen && strcmp(g_prefix + plen - slen, suffix) == 0) {
+        size_t base_len = plen - slen;
         if (base_len + 7 < sizeof(g_cache)) {
             memcpy(g_cache, g_prefix, base_len);
             strcpy(g_cache + base_len, "/cache");

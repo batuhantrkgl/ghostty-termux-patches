@@ -98,7 +98,7 @@ index 4f19afe..3170a1a 100644
          // Set background color for small notification icon
          builder.setColor(0xFF607D8B);
 diff --git a/app/src/main/java/com/termux/app/TermuxActivity.java b/app/src/main/java/com/termux/app/TermuxActivity.java
-index 0c9f741..f3459cf 100644
+index 0c9f741..a02adab 100644
 --- a/app/src/main/java/com/termux/app/TermuxActivity.java
 +++ b/app/src/main/java/com/termux/app/TermuxActivity.java
 @@ -28,6 +28,12 @@ import android.widget.Toast;
@@ -124,15 +124,25 @@ index 0c9f741..f3459cf 100644
          registerForContextMenu(mTerminalView);
  
          FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
-@@ -398,6 +407,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
-             if (mIsVisible) {
-                 TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
-                     if (mTermuxService == null) return; // Activity might have been destroyed.
+@@ -407,6 +416,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+                     } catch (WindowManager.BadTokenException e) {
+                         // Activity finished - ignore.
+                     }
 +                    GhosttyUpdateChecker.checkIfDue(TermuxActivity.this);
-                     try {
-                         boolean launchFailsafe = false;
-                         if (intent != null && intent.getExtras() != null) {
-@@ -566,7 +576,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+                 });
+             } else {
+                 // The service connected while not in foreground - just bail out.
+@@ -423,6 +433,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+             } else {
+                 mTermuxTerminalSessionActivityClient.setCurrentSession(mTermuxTerminalSessionActivityClient.getCurrentStoredSessionOrLast());
+             }
++            if (mIsVisible) {
++                GhosttyUpdateChecker.checkIfDue(TermuxActivity.this);
++            }
+         }
+ 
+         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
+@@ -566,7 +579,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      private void setSettingsButtonView() {
          ImageButton settingsButton = findViewById(R.id.settings_button);
          settingsButton.setOnClickListener(v -> {
@@ -149,7 +159,7 @@ index 0c9f741..f3459cf 100644
          });
      }
  
-@@ -653,7 +672,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -653,7 +675,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      /** Hook system menu to show context menu instead. */
      @Override
      public boolean onCreateOptionsMenu(Menu menu) {
@@ -158,7 +168,7 @@ index 0c9f741..f3459cf 100644
          return false;
      }
  
-@@ -710,7 +729,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -710,7 +732,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
          mTerminalView.onContextMenuClosed(menu);
      }
  
@@ -167,7 +177,7 @@ index 0c9f741..f3459cf 100644
          if (session == null) return;
  
          final AlertDialog.Builder b = new AlertDialog.Builder(this);
-@@ -724,7 +743,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -724,7 +746,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
          b.show();
      }
  
@@ -176,7 +186,7 @@ index 0c9f741..f3459cf 100644
          if (session != null) {
              session.reset();
              showToast(getResources().getString(R.string.msg_terminal_reset), true);
-@@ -837,6 +856,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -837,6 +859,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
          return (DrawerLayout) findViewById(R.id.drawer_layout);
      }
  
@@ -210,7 +220,7 @@ index 0c9f741..f3459cf 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..efb3af7 100644
+index b141499..5ee1e25 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -245,7 +255,7 @@ index b141499..efb3af7 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,38 @@ final class TermuxInstaller {
+@@ -107,6 +116,45 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -260,19 +270,26 @@ index b141499..efb3af7 100644
 +                    new File(TERMUX_PREFIX_DIR_PATH, "var/lib/apt/lists/partial").mkdirs();
 +                    new File(TERMUX_PREFIX_DIR_PATH, "var/log/apt").mkdirs();
 +                    File aptConf = new File(TERMUX_PREFIX_DIR_PATH, "etc/apt/apt.conf");
-+                    boolean needsCloneRepair = !aptConf.isFile();
-+                    if (!needsCloneRepair) {
++                    String dpkgGhostty = new File(activity.getApplicationInfo().nativeLibraryDir, "libdpkg-ghostty.so").getAbsolutePath();
++                    String expectedDpkg = new File(dpkgGhostty).canExecute() ? dpkgGhostty : null;
++                    String existingConf = null;
++                    if (aptConf.isFile()) {
 +                        try {
-+                            String existing = new String(java.nio.file.Files.readAllBytes(aptConf.toPath()), StandardCharsets.UTF_8);
-+                            needsCloneRepair = !existing.contains("Dir::Bin::apt-key")
-+                                || !existing.contains("Acquire::https::CaInfo")
-+                                || !existing.contains("libdpkg-ghostty.so")
-+                                || !java.nio.file.Files.isSymbolicLink(new File(TERMUX_PREFIX_DIR_PATH, "bin/dpkg").toPath());
++                            existingConf = new String(java.nio.file.Files.readAllBytes(aptConf.toPath()), StandardCharsets.UTF_8);
 +                        } catch (Exception ignored) {
-+                            needsCloneRepair = true;
++                            existingConf = null;
 +                        }
 +                    }
-+                    if (needsCloneRepair) {
++                    String binDpkgTarget = null;
++                    try {
++                        File binDpkg = new File(TERMUX_PREFIX_DIR_PATH, "bin/dpkg");
++                        if (java.nio.file.Files.isSymbolicLink(binDpkg.toPath())) {
++                            binDpkgTarget = Os.readlink(binDpkg.getAbsolutePath());
++                        }
++                    } catch (Exception ignored) {
++                        binDpkgTarget = null;
++                    }
++                    if (needsCloneAptRepair(existingConf, expectedDpkg, binDpkgTarget)) {
 +                        LogSink loggerSink = line -> Logger.logInfo(LOG_TAG, line);
 +                        generateCloneAptConfig(activity, loggerSink);
 +                        patchClonePrefixReferences(loggerSink);
@@ -284,7 +301,7 @@ index b141499..efb3af7 100644
                  whenDone.run();
                  return;
              }
-@@ -114,129 +155,306 @@ final class TermuxInstaller {
+@@ -114,129 +162,336 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -469,31 +486,25 @@ index b141499..efb3af7 100644
                      }
 +                }
 +                sink.log("Extracted " + entryCount + " files (" + execCount + " executables chmod 0700).");
- 
--                    if (symlinks.isEmpty())
--                        throw new RuntimeException("No SYMLINKS.txt encountered");
--                    for (Pair<String, String> symlink : symlinks) {
--                        Os.symlink(symlink.first, symlink.second);
--                    }
++
 +                if (symlinks.isEmpty())
 +                    throw new RuntimeException("No SYMLINKS.txt encountered");
 +                sink.log("Creating " + symlinks.size() + " symlinks...");
 +                for (Pair<String, String> symlink : symlinks) {
 +                    Os.symlink(rewriteCloneTargetPath(symlink.first), symlink.second);
 +                }
- 
--                    Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
++
 +                Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
 +                sink.log("Moving staging directory to " + TERMUX_PREFIX_DIR_PATH + "...");
  
--                    if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
--                        throw new RuntimeException("Moving termux prefix staging to prefix directory failed");
--                    }
+-                    if (symlinks.isEmpty())
+-                        throw new RuntimeException("No SYMLINKS.txt encountered");
+-                    for (Pair<String, String> symlink : symlinks) {
+-                        Os.symlink(symlink.first, symlink.second);
 +                if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
 +                    throw new RuntimeException("Moving termux prefix staging to prefix directory failed");
 +                }
- 
--                    Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
++
 +                // Ensure HOME and TMPDIR exist before any shell or pkg process starts.
 +                if (!TermuxConstants.TERMUX_HOME_DIR.exists()) {
 +                    TermuxConstants.TERMUX_HOME_DIR.mkdirs();
@@ -501,32 +512,19 @@ index b141499..efb3af7 100644
 +                if (!TermuxConstants.TERMUX_TMP_PREFIX_DIR.exists()) {
 +                    TermuxConstants.TERMUX_TMP_PREFIX_DIR.mkdirs();
 +                }
- 
--                    // Recreate env file since termux prefix was wiped earlier
--                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
++
 +                if (!"com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME)) {
 +                    generateCloneAptConfig(activity, sink);
 +                    patchClonePrefixReferences(sink);
 +                }
- 
--                    activity.runOnUiThread(whenDone);
++
 +                Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 +                sink.log("Writing shell environment...");
- 
--                } catch (final Exception e) {
--                    showBootstrapErrorDialog(activity, whenDone, Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
++
 +                // Recreate env file since termux prefix was wiped earlier
 +                TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                sink.log("Bootstrap installation complete.");
- 
--                } finally {
--                    activity.runOnUiThread(() -> {
--                        try {
--                            progress.dismiss();
--                        } catch (RuntimeException e) {
--                            // Activity already dismissed - ignore.
--                        }
--                    });
++
 +                onSuccess.run();
 +            } catch (final Exception e) {
 +                String trace = Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e));
@@ -560,30 +558,12 @@ index b141499..efb3af7 100644
 +                    if (!java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) || !dpkgGhostty.equals(Os.readlink(binDpkg.getAbsolutePath()))) {
 +                        binDpkg.delete();
 +                        Os.symlink(dpkgGhostty, binDpkg.getAbsolutePath());
-+                    }
+                     }
 +                } catch (Exception e) {
 +                    sink.log("[WARN] Failed linking bin/dpkg to libdpkg-ghostty.so: " + e.getMessage());
-                 }
-             }
--        }.start();
-+            String content =
-+                "Dir \"" + prefix + "\";\n" +
-+                "Dir::State \"" + prefix + "/var/lib/apt\";\n" +
-+                "Dir::State::status \"" + prefix + "/var/lib/dpkg/status\";\n" +
-+                "Dir::Cache \"" + prefix + "/var/cache/apt\";\n" +
-+                "Dir::Etc \"" + prefix + "/etc/apt\";\n" +
-+                "Dir::Log \"" + prefix + "/var/log/apt\";\n" +
-+                "Dir::Bin::dpkg \"" + dpkgBin + "\";\n" +
-+                "Dir::Bin::apt-key \"" + prefix + "/bin/apt-key\";\n" +
-+                "Dir::Bin::methods \"" + prefix + "/lib/apt/methods\";\n" +
-+                "Dir::Bin::gzip \"" + prefix + "/bin/gzip\";\n" +
-+                "Dir::Bin::bzip2 \"" + prefix + "/bin/bzip2\";\n" +
-+                "Dir::Bin::xz \"" + prefix + "/bin/xz\";\n" +
-+                "Dir::Bin::lz4 \"" + prefix + "/bin/lz4\";\n" +
-+                "Dir::Bin::zstd \"" + prefix + "/bin/zstd\";\n" +
-+                "Dir::Bin::lzma \"" + prefix + "/bin/lzma\";\n" +
-+                "Acquire::https::CaInfo \"" + prefix + "/etc/tls/cert.pem\";\n" +
-+                "DPkg::Options { \"--root=" + prefix + "\"; \"--admindir=" + prefix + "/var/lib/dpkg\"; \"--force-architecture\"; };\n";
++                }
++            }
++            String content = buildCloneAptConfig(prefix, dpkgBin);
 +            try (FileOutputStream out = new FileOutputStream(aptConf)) {
 +                out.write(content.getBytes(StandardCharsets.UTF_8));
 +            }
@@ -592,7 +572,8 @@ index b141499..efb3af7 100644
 +            sink.log("[WARN] Failed to write apt.conf: " + e.getMessage());
 +        }
 +    }
-+
+ 
+-                    Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
 +    private static void patchClonePrefixReferences(@NonNull LogSink sink) {
 +        String oldPrefix = "/data/data/com.termux/files/usr";
 +        String newPrefix = TERMUX_PREFIX_DIR_PATH;
@@ -619,7 +600,9 @@ index b141499..efb3af7 100644
 +                }
 +            }
 +        }
-+
+ 
+-                    if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
+-                        throw new RuntimeException("Moving termux prefix staging to prefix directory failed");
 +        int patched = 0;
 +        for (File file : targets) {
 +            if (!file.isFile()) continue;
@@ -638,7 +621,7 @@ index b141499..efb3af7 100644
 +                    if (wasExec) {
 +                        //noinspection OctalInteger
 +                        Os.chmod(file.getAbsolutePath(), 0700);
-+                    }
+                     }
 +                    patched++;
 +                }
 +            } catch (Exception e) {
@@ -647,17 +630,78 @@ index b141499..efb3af7 100644
 +        }
 +        sink.log("Patched " + patched + " config/script file(s) for " + TermuxConstants.TERMUX_PACKAGE_NAME);
 +    }
-+
-+    private static String rewriteCloneTargetPath(@NonNull String target) {
-+        if ("com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME) || !target.startsWith("/data/data/com.termux/")) {
+ 
+-                    Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
++    static String buildCloneAptConfig(@NonNull String prefix, @NonNull String dpkgBin) {
++        return
++            "Dir \"" + prefix + "\";\n" +
++            "Dir::State \"" + prefix + "/var/lib/apt\";\n" +
++            "Dir::State::status \"" + prefix + "/var/lib/dpkg/status\";\n" +
++            "Dir::Cache \"" + prefix + "/var/cache/apt\";\n" +
++            "Dir::Etc \"" + prefix + "/etc/apt\";\n" +
++            "Dir::Log \"" + prefix + "/var/log/apt\";\n" +
++            "Dir::Bin::dpkg \"" + dpkgBin + "\";\n" +
++            "Dir::Bin::apt-key \"" + prefix + "/bin/apt-key\";\n" +
++            "Dir::Bin::methods \"" + prefix + "/lib/apt/methods\";\n" +
++            "Dir::Bin::gzip \"" + prefix + "/bin/gzip\";\n" +
++            "Dir::Bin::bzip2 \"" + prefix + "/bin/bzip2\";\n" +
++            "Dir::Bin::xz \"" + prefix + "/bin/xz\";\n" +
++            "Dir::Bin::lz4 \"" + prefix + "/bin/lz4\";\n" +
++            "Dir::Bin::zstd \"" + prefix + "/bin/zstd\";\n" +
++            "Dir::Bin::lzma \"" + prefix + "/bin/lzma\";\n" +
++            "Acquire::https::CaInfo \"" + prefix + "/etc/tls/cert.pem\";\n" +
++            "DPkg::Options { \"--root=" + prefix + "\"; \"--admindir=" + prefix + "/var/lib/dpkg\"; \"--force-architecture\"; };\n";
++    }
+ 
+-                    // Recreate env file since termux prefix was wiped earlier
+-                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
++    static boolean needsCloneAptRepair(@androidx.annotation.Nullable String existingAptConf,
++                                       @androidx.annotation.Nullable String currentDpkgBin,
++                                       @androidx.annotation.Nullable String binDpkgLinkTarget) {
++        if (existingAptConf == null || existingAptConf.isEmpty()) return true;
++        if (!existingAptConf.contains("Dir::Bin::apt-key")) return true;
++        if (!existingAptConf.contains("Acquire::https::CaInfo")) return true;
++        if (currentDpkgBin != null && !currentDpkgBin.isEmpty()) {
++            if (!existingAptConf.contains("Dir::Bin::dpkg \"" + currentDpkgBin + "\";")) return true;
++            if (!currentDpkgBin.equals(binDpkgLinkTarget)) return true;
++        }
++        return false;
++    }
+ 
+-                    activity.runOnUiThread(whenDone);
++    static String rewriteCloneTargetPath(@NonNull String target) {
++        return rewriteCloneTargetPath(
++            target,
++            TermuxConstants.TERMUX_PACKAGE_NAME,
++            TERMUX_PREFIX_DIR_PATH,
++            TermuxConstants.TERMUX_HOME_DIR_PATH,
++            TermuxConstants.TERMUX_INTERNAL_PRIVATE_APP_DATA_DIR_PATH + "/cache");
++    }
+ 
+-                } catch (final Exception e) {
+-                    showBootstrapErrorDialog(activity, whenDone, Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
++    static String rewriteCloneTargetPath(@NonNull String target,
++                                         @NonNull String packageName,
++                                         @NonNull String prefixPath,
++                                         @NonNull String homePath,
++                                         @NonNull String cachePath) {
++        if ("com.termux".equals(packageName) || !target.startsWith("/data/data/com.termux/")) {
 +            return target;
 +        }
 +        return target
-+            .replace("/data/data/com.termux/files/usr", TERMUX_PREFIX_DIR_PATH)
-+            .replace("/data/data/com.termux/files/home", TermuxConstants.TERMUX_HOME_DIR_PATH)
-+            .replace("/data/data/com.termux/cache", TermuxConstants.TERMUX_INTERNAL_PRIVATE_APP_DATA_DIR_PATH + "/cache");
++            .replace("/data/data/com.termux/files/usr", prefixPath)
++            .replace("/data/data/com.termux/files/home", homePath)
++            .replace("/data/data/com.termux/cache", cachePath);
 +    }
-+
+ 
+-                } finally {
+-                    activity.runOnUiThread(() -> {
+-                        try {
+-                            progress.dismiss();
+-                        } catch (RuntimeException e) {
+-                            // Activity already dismissed - ignore.
+-                        }
+-                    });
 +    private static void rewriteCloneSymlinksIfNeeded(@NonNull File root, @NonNull LogSink sink) {
 +        if ("com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME) || !root.isDirectory()) return;
 +        // Fast check on the directories known to contain absolute com.termux symlinks.
@@ -680,8 +724,9 @@ index b141499..efb3af7 100644
 +                    }
 +                } catch (Exception e) {
 +                    sink.log("[WARN] Failed rewriting symlink " + child.getName() + ": " + e.getMessage());
-+                }
-+            }
+                 }
+             }
+-        }.start();
 +        }
 +        if (fixed > 0) {
 +            sink.log("Rewrote " + fixed + " symlink(s) for " + TermuxConstants.TERMUX_PACKAGE_NAME);
@@ -6549,7 +6594,7 @@ index d6b49b8..dadb925 100644
  
      boolean onKeyDown(int keyCode, KeyEvent e, TerminalSession session);
 diff --git a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
-index c2cd7c6..313cd88 100644
+index c2cd7c6..a8dc18f 100644
 --- a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
 +++ b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
 @@ -13,6 +13,7 @@ import android.view.View;
@@ -6594,73 +6639,150 @@ index c2cd7c6..313cd88 100644
                          break;
                  }
  
-@@ -216,20 +235,27 @@ public class TextSelectionCursorController implements CursorController {
+@@ -214,90 +233,75 @@ public class TextSelectionCursorController implements CursorController {
+         }, ActionMode.TYPE_FLOATING);
+     }
  
++    /**
++     * Pure selection-bound clamping for dragging either selection handle.
++     * Returns {@code {selX1, selY1, selX2, selY2}}.
++     */
++    public static int[] clampSelection(boolean isStartHandle,
++                                       int newX, int newY,
++                                       int curX1, int curY1,
++                                       int curX2, int curY2,
++                                       int cols, int minY, int maxY) {
++        int x1 = curX1, y1 = curY1, x2 = curX2, y2 = curY2;
++        if (cols <= 0) cols = 1;
++        if (minY > maxY) minY = maxY;
++
++        if (isStartHandle) {
++            x1 = Math.max(0, Math.min(newX, cols - 1));
++            y1 = Math.max(minY, Math.min(newY, maxY));
++            if (y1 > y2) y1 = y2;
++            if (y1 == y2 && x1 > x2) x1 = x2;
++        } else {
++            x2 = Math.max(0, Math.min(newX, cols - 1));
++            y2 = Math.max(minY, Math.min(newY, maxY));
++            if (y1 > y2) y2 = y1;
++            if (y1 == y2 && x1 > x2) x2 = x1;
++        }
++        return new int[]{x1, y1, x2, y2};
++    }
++
      @Override
      public void updatePosition(TextSelectionHandleView handle, int x, int y) {
 +        GhosttyTerminalBackend backend = (terminalView.mTermSession != null)
 +            ? terminalView.mTermSession.getGhosttyBackend() : null;
          TerminalBuffer screen = terminalView.mEmulator.getScreen();
 -        final int scrollRows = screen.getActiveRows() - terminalView.mEmulator.mRows;
+-        if (handle == mStartHandle) {
+-            mSelX1 = terminalView.getCursorX(x);
+-            mSelY1 = terminalView.getCursorY(y);
+-            if (mSelX1 < 0) {
+-                mSelX1 = 0;
+-            }
+-
+-            if (mSelY1 < -scrollRows) {
+-                mSelY1 = -scrollRows;
+-
+-            } else if (mSelY1 > terminalView.mEmulator.mRows - 1) {
+-                mSelY1 = terminalView.mEmulator.mRows - 1;
+-
+-            }
+-
+-            if (mSelY1 > mSelY2) {
+-                mSelY1 = mSelY2;
+-            }
+-            if (mSelY1 == mSelY2 && mSelX1 > mSelX2) {
+-                mSelX1 = mSelX2;
+-            }
+-
+-            if (!terminalView.mEmulator.isAlternateBufferActive()) {
 +        final boolean useGhostty = (backend != null && backend.isValid());
 +        final int rows = useGhostty ? backend.getRows() : terminalView.mEmulator.mRows;
 +        final int cols = useGhostty ? backend.getCols() : terminalView.mEmulator.mColumns;
 +        final int scrollRows = useGhostty ? 0 : (screen.getActiveRows() - terminalView.mEmulator.mRows);
-         if (handle == mStartHandle) {
-             mSelX1 = terminalView.getCursorX(x);
-             mSelY1 = terminalView.getCursorY(y);
-             if (mSelX1 < 0) {
-                 mSelX1 = 0;
-+            } else if (mSelX1 > cols - 1) {
-+                mSelX1 = cols - 1;
-             }
- 
-             if (mSelY1 < -scrollRows) {
-                 mSelY1 = -scrollRows;
- 
--            } else if (mSelY1 > terminalView.mEmulator.mRows - 1) {
--                mSelY1 = terminalView.mEmulator.mRows - 1;
-+            } else if (mSelY1 > rows - 1) {
-+                mSelY1 = rows - 1;
- 
-             }
- 
-@@ -240,7 +266,7 @@ public class TextSelectionCursorController implements CursorController {
-                 mSelX1 = mSelX2;
-             }
- 
--            if (!terminalView.mEmulator.isAlternateBufferActive()) {
++        final boolean isStart = (handle == mStartHandle);
++        int[] clamped = clampSelection(
++            isStart,
++            terminalView.getCursorX(x),
++            terminalView.getCursorY(y),
++            mSelX1, mSelY1, mSelX2, mSelY2,
++            cols, -scrollRows, rows - 1);
++        mSelX1 = clamped[0];
++        mSelY1 = clamped[1];
++        mSelX2 = clamped[2];
++        mSelY2 = clamped[3];
++
++        if (isStart) {
 +            if (!useGhostty && !terminalView.mEmulator.isAlternateBufferActive()) {
                  int topRow = terminalView.getTopRow();
- 
+-
                  if (mSelY1 <= topRow) {
-@@ -265,12 +291,14 @@ public class TextSelectionCursorController implements CursorController {
-             mSelY2 = terminalView.getCursorY(y);
-             if (mSelX2 < 0) {
-                 mSelX2 = 0;
-+            } else if (mSelX2 > cols - 1) {
-+                mSelX2 = cols - 1;
+-                    topRow--;
+-                    if (topRow < -scrollRows) {
+-                        topRow = -scrollRows;
+-                    }
++                    topRow = Math.max(-scrollRows, topRow - 1);
+                 } else if (mSelY1 >= topRow + terminalView.mEmulator.mRows) {
+-                    topRow++;
+-                    if (topRow > 0) {
+-                        topRow = 0;
+-                    }
++                    topRow = Math.min(0, topRow + 1);
+                 }
+-
+                 terminalView.setTopRow(topRow);
              }
- 
-             if (mSelY2 < -scrollRows) {
-                 mSelY2 = -scrollRows;
+-
+             mSelX1 = getValidCurX(screen, mSelY1, mSelX1);
+-
+         } else {
+-            mSelX2 = terminalView.getCursorX(x);
+-            mSelY2 = terminalView.getCursorY(y);
+-            if (mSelX2 < 0) {
+-                mSelX2 = 0;
+-            }
+-
+-            if (mSelY2 < -scrollRows) {
+-                mSelY2 = -scrollRows;
 -            } else if (mSelY2 > terminalView.mEmulator.mRows - 1) {
 -                mSelY2 = terminalView.mEmulator.mRows - 1;
-+            } else if (mSelY2 > rows - 1) {
-+                mSelY2 = rows - 1;
-             }
- 
-             if (mSelY1 > mSelY2) {
-@@ -280,7 +308,7 @@ public class TextSelectionCursorController implements CursorController {
-                 mSelX2 = mSelX1;
-             }
- 
+-            }
+-
+-            if (mSelY1 > mSelY2) {
+-                mSelY2 = mSelY1;
+-            }
+-            if (mSelY1 == mSelY2 && mSelX1 > mSelX2) {
+-                mSelX2 = mSelX1;
+-            }
+-
 -            if (!terminalView.mEmulator.isAlternateBufferActive()) {
 +            if (!useGhostty && !terminalView.mEmulator.isAlternateBufferActive()) {
                  int topRow = terminalView.getTopRow();
- 
+-
                  if (mSelY2 <= topRow) {
-@@ -305,7 +333,11 @@ public class TextSelectionCursorController implements CursorController {
+-                    topRow--;
+-                    if (topRow < -scrollRows) {
+-                        topRow = -scrollRows;
+-                    }
++                    topRow = Math.max(-scrollRows, topRow - 1);
+                 } else if (mSelY2 >= topRow + terminalView.mEmulator.mRows) {
+-                    topRow++;
+-                    if (topRow > 0) {
+-                        topRow = 0;
+-                    }
++                    topRow = Math.min(0, topRow + 1);
+                 }
+-
+                 terminalView.setTopRow(topRow);
+             }
+-
+             mSelX2 = getValidCurX(screen, mSelY2, mSelX2);
+         }
+ 
+@@ -305,7 +309,11 @@ public class TextSelectionCursorController implements CursorController {
      }
  
      private int getValidCurX(TerminalBuffer screen, int cy, int cx) {
@@ -6673,7 +6795,7 @@ index c2cd7c6..313cd88 100644
          if (!TextUtils.isEmpty(line)) {
              int col = 0;
              for (int i = 0, len = line.length(); i < len; i++) {
-@@ -372,6 +404,11 @@ public class TextSelectionCursorController implements CursorController {
+@@ -372,6 +380,11 @@ public class TextSelectionCursorController implements CursorController {
  
      /** Get the currently selected text. */
      public String getSelectedText() {

@@ -116,6 +116,10 @@ public final class GhosttyMoreBottomSheetDialog {
             new GhosttySettingsBottomSheetDialog(mActivity, mSessionClient::checkForFontAndColors).show());
         addActionRow(R.drawable.ic_tabler_settings, "Termux Settings", null, true, dp, () ->
             ActivityUtils.startActivity(mActivity, new Intent(mActivity, SettingsActivity.class)));
+        String verTag = GhosttyUpdateChecker.currentVersionTag();
+        String updateSub = verTag.isEmpty() ? "Check GitHub Releases" : "Current: " + verTag;
+        addActionRow(R.drawable.ic_tabler_package, "Check for Updates", updateSub, true, dp, () ->
+            GhosttyUpdateChecker.checkNow(mActivity));
         addActionRow(R.drawable.ic_tabler_package, "Help", null, true, dp, () ->
             ActivityUtils.startActivity(mActivity, new Intent(mActivity, HelpActivity.class)));
     }
