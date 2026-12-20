@@ -14,18 +14,29 @@ if [[ -n "${TERMUX_PACKAGE_NAME:-}" && "${TERMUX_PACKAGE_NAME}" != "com.termux" 
   GRADLE_ARGS+=("-PtermuxPackageName=${TERMUX_PACKAGE_NAME}")
 fi
 
-echo "==> Compiling native C dpkg-ghostty relocator (arm64-v8a & x86_64)"
+if [[ "${BUILD_LIBGHOSTTY_VT:-0}" == "1" ]]; then
+  echo "==> Building libghostty-vt from source (Zig + NDK)"
+  bash /workspace/tools/build_libghostty_vt_ci.sh
+fi
+
+echo "==> Compiling native C dpkg-ghostty relocator"
 NDK_BIN="${ANDROID_HOME:-/opt/android-sdk-linux}/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin"
 if [[ -f app/src/main/cpp/dpkg_ghostty.c && -x "${NDK_BIN}/aarch64-linux-android24-clang" ]]; then
-  mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/x86_64
-  "${NDK_BIN}/aarch64-linux-android24-clang" -O2 -Wall -Wextra -fPIE -pie \
-    -DARCH_NAME='"aarch64"' \
-    app/src/main/cpp/dpkg_ghostty.c \
-    -o app/src/main/jniLibs/arm64-v8a/libdpkg-ghostty.so
-  "${NDK_BIN}/x86_64-linux-android24-clang" -O2 -Wall -Wextra -fPIE -pie \
-    -DARCH_NAME='"x86_64"' \
-    app/src/main/cpp/dpkg_ghostty.c \
-    -o app/src/main/jniLibs/x86_64/libdpkg-ghostty.so
+  VT_ROOT="terminal-emulator/src/main/cpp/third_party/ghostty-vt"
+  compile_dpkg_abi() {
+    local abi="$1" cc="$2" arch="$3"
+    if [[ -d "${VT_ROOT}/${abi}" && -x "${NDK_BIN}/${cc}" ]]; then
+      mkdir -p "app/src/main/jniLibs/${abi}"
+      "${NDK_BIN}/${cc}" -O2 -Wall -Wextra -fPIE -pie \
+        -DARCH_NAME="\"${arch}\"" \
+        app/src/main/cpp/dpkg_ghostty.c \
+        -o "app/src/main/jniLibs/${abi}/libdpkg-ghostty.so"
+    fi
+  }
+  compile_dpkg_abi "arm64-v8a"   "aarch64-linux-android24-clang"  "aarch64"
+  compile_dpkg_abi "armeabi-v7a" "armv7a-linux-androideabi24-clang" "arm"
+  compile_dpkg_abi "x86"         "i686-linux-android24-clang"     "i686"
+  compile_dpkg_abi "x86_64"      "x86_64-linux-android24-clang"   "x86_64"
   ls -lh app/src/main/jniLibs/*/libdpkg-ghostty.so
 fi
 

@@ -46,6 +46,9 @@ steps:
           -e TERMUX_PACKAGE_NAME="$${TERMUX_PACKAGE_NAME:-com.batuhantrkgl.ghostty}" \
           -e RELEASE_BUILD="$${RELEASE_BUILD:-0}" \
           -e RELEASE_TAG="$${RELEASE_TAG:-$${BUILDKITE_TAG:-}}" \
+          -e BUILD_LIBGHOSTTY_VT="$${BUILD_LIBGHOSTTY_VT:-0}" \
+          -e GHOSTTY_ABIS="$${GHOSTTY_ABIS:-arm64-v8a x86_64}" \
+          -e GHOSTTY_COMMIT="$${GHOSTTY_COMMIT:-82796d8c6056bde6fd4e9b95101488a13378caa6}" \
           "$${DOCKER_SIGN_ARGS[@]}" \
           ghcr.io/cirruslabs/android-sdk:35 \
           bash /workspace/tools/ci_build.sh
