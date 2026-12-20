@@ -35,6 +35,19 @@ index 33c88d1..e98353f 100644
              }
          }
      }
+diff --git a/app/src/main/java/com/termux/app/RunCommandService.java b/app/src/main/java/com/termux/app/RunCommandService.java
+index 4f19afe..3170a1a 100644
+--- a/app/src/main/java/com/termux/app/RunCommandService.java
++++ b/app/src/main/java/com/termux/app/RunCommandService.java
+@@ -282,7 +282,7 @@ public class RunCommandService extends Service {
+         builder.setShowWhen(false);
+ 
+         // Set notification icon
+-        builder.setSmallIcon(R.drawable.ic_service_notification);
++        builder.setSmallIcon(R.drawable.ic_tabler_terminal_2);
+ 
+         // Set background color for small notification icon
+         builder.setColor(0xFF607D8B);
 diff --git a/app/src/main/java/com/termux/app/TermuxActivity.java b/app/src/main/java/com/termux/app/TermuxActivity.java
 index 0c9f741..ac9be5e 100644
 --- a/app/src/main/java/com/termux/app/TermuxActivity.java
@@ -818,6 +831,58 @@ index a38e8cb..03aa157 100644
          } else if ("PASTE".equals(key)) {
              if(mTermuxTerminalSessionActivityClient != null)
                  mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);
+diff --git a/app/src/main/res/drawable/ic_service_notification.xml b/app/src/main/res/drawable/ic_service_notification.xml
+index 205dcfc..af7d1f2 100644
+--- a/app/src/main/res/drawable/ic_service_notification.xml
++++ b/app/src/main/res/drawable/ic_service_notification.xml
+@@ -1,24 +1,29 @@
++<?xml version="1.0" encoding="utf-8"?>
+ <vector xmlns:android="http://schemas.android.com/apk/res/android"
+     android:width="24dp"
+     android:height="24dp"
+     android:viewportWidth="24"
+     android:viewportHeight="24">
+-    <!--
+-        Updated notification icon compliant with system icons guidelines
+-        https://material.io/design/iconography/system-icons.html
+-    -->
+-
+-    <group>
+-        <clip-path
+-            android:pathData="M0,0h24v24h-24z"/>
+-
+-        <path
+-            android:pathData="M5,4H2L8,12L2,20H5L11,12L5,4Z"
+-            android:fillColor="#ffffff"/>
+-
+-        <path
+-            android:pathData="M13,18H22V20H13V18Z"
+-            android:fillColor="#ffffff"/>
+-
+-    </group>
++    <!-- Ghostty notification icon -->
++    <path
++        android:fillColor="@android:color/transparent"
++        android:pathData="M8,9l3,3l-3,3"
++        android:strokeColor="#FFFFFF"
++        android:strokeLineCap="round"
++        android:strokeLineJoin="round"
++        android:strokeWidth="2" />
++    <path
++        android:fillColor="@android:color/transparent"
++        android:pathData="M13,15l3,0"
++        android:strokeColor="#FFFFFF"
++        android:strokeLineCap="round"
++        android:strokeLineJoin="round"
++        android:strokeWidth="2" />
++    <path
++        android:fillColor="@android:color/transparent"
++        android:pathData="M3,4m0,2a2,2 0 0,1 2,-2h14a2,2 0 0,1 2,2v12a2,2 0 0,1 -2,2h-14a2,2 0 0,1 -2,-2z"
++        android:strokeColor="#FFFFFF"
++        android:strokeLineCap="round"
++        android:strokeLineJoin="round"
++        android:strokeWidth="2" />
+ </vector>
 diff --git a/app/src/main/res/layout/activity_termux.xml b/app/src/main/res/layout/activity_termux.xml
 index 831ea7c..8468446 100644
 --- a/app/src/main/res/layout/activity_termux.xml
@@ -5618,6 +5683,37 @@ index cbd2992..a2518cf 100644
      <!ENTITY TERMUX_API_APP_NAME "Termux:API">
      <!ENTITY TERMUX_BOOT_APP_NAME "Termux:Boot">
      <!ENTITY TERMUX_FLOAT_APP_NAME "Termux:Float">
+diff --git a/app/src/main/res/xml/shortcuts.xml b/app/src/main/res/xml/shortcuts.xml
+index dcd8d34..65211b1 100644
+--- a/app/src/main/res/xml/shortcuts.xml
++++ b/app/src/main/res/xml/shortcuts.xml
+@@ -13,7 +13,7 @@
+     <shortcut
+         android:shortcutId="new_session"
+         android:enabled="true"
+-        android:icon="@drawable/ic_new_session"
++        android:icon="@drawable/ic_tabler_plus"
+         android:shortcutShortLabel="@string/action_new_session"
+         tools:targetApi="n_mr1">
+         <intent
+@@ -26,7 +26,7 @@
+     <shortcut
+         android:shortcutId="new_failsafe_session"
+         android:enabled="true"
+-        android:icon="@drawable/ic_new_session"
++        android:icon="@drawable/ic_tabler_plus"
+         android:shortcutShortLabel="@string/action_new_session_failsafe"
+         tools:targetApi="n_mr1">
+         <intent
+@@ -41,7 +41,7 @@
+     <shortcut
+         android:shortcutId="settings"
+         android:enabled="true"
+-        android:icon="@drawable/ic_settings"
++        android:icon="@drawable/ic_tabler_settings"
+         android:shortcutShortLabel="@string/action_open_settings"
+         tools:targetApi="n_mr1">
+         <intent
 diff --git a/gradle.properties b/gradle.properties
 index aceaa65..fac4dfa 100644
 --- a/gradle.properties
