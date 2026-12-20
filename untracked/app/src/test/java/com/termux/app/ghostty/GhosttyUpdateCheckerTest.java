@@ -1,18 +1,22 @@
 package com.termux.app.ghostty;
 
-import com.sun.net.httpserver.HttpServer;
-
 import org.json.JSONException;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -34,31 +38,65 @@ public class GhosttyUpdateCheckerTest {
         + "]"
         + "}";
 
-    private HttpServer server;
+    private static final class MockResponse {
+        final int code;
+        final String body;
+        MockResponse(int code, String body) { this.code = code; this.body = body; }
+    }
+
+    private ServerSocket serverSocket;
+    private Thread serverThread;
+    private volatile boolean running;
+    private final Map<String, MockResponse> routes = new ConcurrentHashMap<>();
     private String baseUrl;
 
     @Before
     public void setUp() throws Exception {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        int port = server.getAddress().getPort();
-        baseUrl = "http://127.0.0.1:" + port;
-        server.start();
+        serverSocket = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+        baseUrl = "http://127.0.0.1:" + serverSocket.getLocalPort();
+        running = true;
+        serverThread = new Thread(() -> {
+            while (running) {
+                try (Socket s = serverSocket.accept()) {
+                    BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                    String reqLine = r.readLine();
+                    if (reqLine == null) continue;
+                    String[] parts = reqLine.split(" ");
+                    String path = parts.length >= 2 ? parts[1] : "/";
+                    MockResponse resp = routes.getOrDefault(path, new MockResponse(404, "not found"));
+                    byte[] payload = resp.body.getBytes(StandardCharsets.UTF_8);
+                    String statusText = resp.code == 200 ? "OK" : (resp.code == 403 ? "Forbidden" : "Error");
+                    String headers = "HTTP/1.1 " + resp.code + " " + statusText + "\r\n"
+                        + "Content-Type: application/json\r\n"
+                        + "Content-Length: " + payload.length + "\r\n"
+                        + "Connection: close\r\n\r\n";
+                    OutputStream out = s.getOutputStream();
+                    out.write(headers.getBytes(StandardCharsets.UTF_8));
+                    out.write(payload);
+                    out.flush();
+                } catch (Exception ignored) {
+                    if (!running) break;
+                }
+            }
+        }, "MockHttpTest");
+        serverThread.setDaemon(true);
+        serverThread.start();
     }
 
     @After
-    public void tearDown() {
-        if (server != null) server.stop(0);
+    public void tearDown() throws Exception {
+        stopServer();
+    }
+
+    private void stopServer() {
+        running = false;
+        if (serverSocket != null) {
+            try { serverSocket.close(); } catch (Exception ignored) {}
+        }
     }
 
     private void respond(String path, int code, String body) {
-        server.createContext(path, exchange -> {
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(code, bytes.length);
-            try (OutputStream os = exchange.getResponseBody()) {
-                os.write(bytes);
-            }
-        });
+        routes.put(path, new MockResponse(code, body));
     }
 
     // --- parseSemver ---
@@ -289,7 +327,7 @@ public class GhosttyUpdateCheckerTest {
 
     @Test
     public void fetchLatestRelease_handlesConnectionFailure() {
-        server.stop(0);
+        stopServer();
         GhosttyUpdateChecker.FetchResult res =
             GhosttyUpdateChecker.fetchLatestRelease(baseUrl + "/ok", "v0.4.2");
         assertFalse(res.isSuccess());
