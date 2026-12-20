@@ -49,19 +49,20 @@ index 4f19afe..3170a1a 100644
          // Set background color for small notification icon
          builder.setColor(0xFF607D8B);
 diff --git a/app/src/main/java/com/termux/app/TermuxActivity.java b/app/src/main/java/com/termux/app/TermuxActivity.java
-index 0c9f741..ac9be5e 100644
+index 0c9f741..f7dd55a 100644
 --- a/app/src/main/java/com/termux/app/TermuxActivity.java
 +++ b/app/src/main/java/com/termux/app/TermuxActivity.java
-@@ -28,6 +28,8 @@ import android.widget.Toast;
+@@ -28,6 +28,9 @@ import android.widget.Toast;
  
  import com.termux.R;
  import com.termux.app.api.file.FileReceiverActivity;
++import com.termux.app.ghostty.GhosttyMoreBottomSheetDialog;
 +import com.termux.app.ghostty.GhosttySessionsBottomSheetDialog;
 +import com.termux.app.ghostty.GhosttySettingsBottomSheetDialog;
  import com.termux.app.terminal.TermuxActivityRootView;
  import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
  import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
-@@ -251,6 +253,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -251,6 +254,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
  
          setToggleKeyboardView();
  
@@ -71,7 +72,7 @@ index 0c9f741..ac9be5e 100644
          registerForContextMenu(mTerminalView);
  
          FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
-@@ -566,7 +571,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -566,7 +572,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      private void setSettingsButtonView() {
          ImageButton settingsButton = findViewById(R.id.settings_button);
          settingsButton.setOnClickListener(v -> {
@@ -88,7 +89,34 @@ index 0c9f741..ac9be5e 100644
          });
      }
  
-@@ -837,6 +851,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -653,7 +668,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+     /** Hook system menu to show context menu instead. */
+     @Override
+     public boolean onCreateOptionsMenu(Menu menu) {
+-        mTerminalView.showContextMenu();
++        showMoreSheet();
+         return false;
+     }
+ 
+@@ -710,7 +725,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+         mTerminalView.onContextMenuClosed(menu);
+     }
+ 
+-    private void showKillSessionDialog(TerminalSession session) {
++    public void showKillSessionDialog(TerminalSession session) {
+         if (session == null) return;
+ 
+         final AlertDialog.Builder b = new AlertDialog.Builder(this);
+@@ -724,7 +739,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+         b.show();
+     }
+ 
+-    private void onResetTerminalSession(TerminalSession session) {
++    public void onResetTerminalSession(TerminalSession session) {
+         if (session != null) {
+             session.reset();
+             showToast(getResources().getString(R.string.msg_terminal_reset), true);
+@@ -837,6 +852,20 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
          return (DrawerLayout) findViewById(R.id.drawer_layout);
      }
  
@@ -97,6 +125,13 @@ index 0c9f741..ac9be5e 100644
 +        getDrawer().closeDrawers();
 +        new GhosttySessionsBottomSheetDialog(
 +            this, mTermuxTerminalSessionActivityClient, mTermuxTerminalViewClient).show();
++    }
++
++    public void showMoreSheet() {
++        if (mTermuxTerminalSessionActivityClient == null || mTermuxTerminalViewClient == null
++            || mTerminalView == null || mPreferences == null) return;
++        new GhosttyMoreBottomSheetDialog(
++            this, mTermuxTerminalSessionActivityClient, mTermuxTerminalViewClient, mTerminalView, mPreferences).show();
 +    }
 +
  
@@ -771,7 +806,7 @@ index e943bb3..2a426b8 100644
 +
  }
 diff --git a/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java b/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
-index 700c5e5..378f67f 100644
+index 700c5e5..293ddcd 100644
 --- a/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
 +++ b/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
 @@ -40,6 +40,7 @@ import com.termux.shared.termux.TermuxUtils;
@@ -794,7 +829,7 @@ index 700c5e5..378f67f 100644
              LinkedHashSet<CharSequence> urlSet = TermuxUrlUtils.extractUrls(wordAtTap);
  
              if (!urlSet.isEmpty()) {
-@@ -230,8 +234,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
+@@ -230,8 +234,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
  
      @Override
      public void copyModeChanged(boolean copyMode) {
@@ -802,10 +837,16 @@ index 700c5e5..378f67f 100644
 -        mActivity.getDrawer().setDrawerLockMode(copyMode ? DrawerLayout.LOCK_MODE_LOCKED_CLOSED : DrawerLayout.LOCK_MODE_UNLOCKED);
 +        // Keep legacy left-edge drawer locked closed so system back gesture never conflicts.
 +        mActivity.getDrawer().setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
++    }
++
++    @Override
++    public boolean onShowMoreMenu() {
++        mActivity.showMoreSheet();
++        return true;
      }
  
  
-@@ -254,7 +258,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
+@@ -254,13 +264,13 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
              } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP || unicodeChar == 'p' /* previous */) {
                  mTermuxTerminalSessionActivityClient.switchToSession(false);
              } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
@@ -814,6 +855,13 @@ index 700c5e5..378f67f 100644
              } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
                  mActivity.getDrawer().closeDrawers();
              } else if (unicodeChar == 'k'/* keyboard */) {
+                 onToggleSoftKeyboardRequest();
+             } else if (unicodeChar == 'm'/* menu */) {
+-                mActivity.getTerminalView().showContextMenu();
++                mActivity.showMoreSheet();
+             } else if (unicodeChar == 'r'/* rename */) {
+                 mTermuxTerminalSessionActivityClient.renameSession(currentSession);
+             } else if (unicodeChar == 'c'/* create */) {
 diff --git a/app/src/main/java/com/termux/app/terminal/io/TermuxTerminalExtraKeys.java b/app/src/main/java/com/termux/app/terminal/io/TermuxTerminalExtraKeys.java
 index a38e8cb..03aa157 100644
 --- a/app/src/main/java/com/termux/app/terminal/io/TermuxTerminalExtraKeys.java
@@ -6231,8 +6279,23 @@ index f4f82ad..c003301 100644
          if (hideTextSelectionCursors()) {
              mClient.copyModeChanged(isSelectingText());
              invalidate();
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java b/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
+index d6b49b8..dadb925 100644
+--- a/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalViewClient.java
+@@ -40,6 +40,10 @@ public interface TerminalViewClient {
+ 
+     void copyModeChanged(boolean copyMode);
+ 
++    default boolean onShowMoreMenu() {
++        return false;
++    }
++
+ 
+ 
+     boolean onKeyDown(int keyCode, KeyEvent e, TerminalSession session);
 diff --git a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
-index c2cd7c6..53bc8e3 100644
+index c2cd7c6..d472e83 100644
 --- a/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
 +++ b/terminal-view/src/main/java/com/termux/view/textselection/TextSelectionCursorController.java
 @@ -13,6 +13,7 @@ import android.view.View;
@@ -6266,7 +6329,18 @@ index c2cd7c6..53bc8e3 100644
          TerminalBuffer screen = terminalView.mEmulator.getScreen();
          if (!" ".equals(screen.getSelectedText(mSelX1, mSelY1, mSelX1, mSelY1))) {
              // Selecting something other than whitespace. Expand to word.
-@@ -216,6 +233,22 @@ public class TextSelectionCursorController implements CursorController {
+@@ -150,7 +167,9 @@ public class TextSelectionCursorController implements CursorController {
+                         // The text selection needs to be stopped before showing context menu,
+                         // otherwise handles will show above popup
+                         terminalView.stopTextSelectionMode();
+-                        terminalView.showContextMenu();
++                        if (terminalView.mClient == null || !terminalView.mClient.onShowMoreMenu()) {
++                            terminalView.showContextMenu();
++                        }
+                         break;
+                 }
+ 
+@@ -216,6 +235,22 @@ public class TextSelectionCursorController implements CursorController {
  
      @Override
      public void updatePosition(TextSelectionHandleView handle, int x, int y) {
@@ -6289,7 +6363,7 @@ index c2cd7c6..53bc8e3 100644
          TerminalBuffer screen = terminalView.mEmulator.getScreen();
          final int scrollRows = screen.getActiveRows() - terminalView.mEmulator.mRows;
          if (handle == mStartHandle) {
-@@ -305,7 +338,11 @@ public class TextSelectionCursorController implements CursorController {
+@@ -305,7 +340,11 @@ public class TextSelectionCursorController implements CursorController {
      }
  
      private int getValidCurX(TerminalBuffer screen, int cy, int cx) {
@@ -6302,7 +6376,7 @@ index c2cd7c6..53bc8e3 100644
          if (!TextUtils.isEmpty(line)) {
              int col = 0;
              for (int i = 0, len = line.length(); i < len; i++) {
-@@ -372,6 +409,11 @@ public class TextSelectionCursorController implements CursorController {
+@@ -372,6 +411,11 @@ public class TextSelectionCursorController implements CursorController {
  
      /** Get the currently selected text. */
      public String getSelectedText() {
