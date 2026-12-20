@@ -624,7 +624,7 @@ index 61935d9..04c22a4 100644
      }
  
 diff --git a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
-index bd78914..6649e31 100644
+index bd78914..6810dbd 100644
 --- a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
 +++ b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
 @@ -24,9 +24,11 @@ import com.termux.app.TermuxActivity;
@@ -701,12 +701,12 @@ index bd78914..6649e31 100644
 +                mGhosttyConfig.getBackgroundOpacity(),
 +                mGhosttyConfig.isCopyOnSelect());
 +
-+            // Sync Ghostty Extra Keys keycaps dynamically with the active theme.
++            // Sync Ghostty Extra Keys flat borderless bar dynamically with the active theme.
 +            if (mActivity.getExtraKeysView() != null) {
-+                int barBg = blendHex(effectiveBg, 0xFF000000, 0.25f);
-+                int keycapBg = blendHex(effectiveBg, effectiveFg, 0.08f);
-+                int keycapBorder = blendHex(effectiveBg, effectiveFg, 0.16f);
-+                int keycapPressed = blendHex(effectiveBg, effectiveFg, 0.20f);
++                int barBg = effectiveBg;
++                int keycapBg = effectiveBg;
++                int keycapBorder = effectiveBg;
++                int keycapPressed = blendHex(effectiveBg, effectiveFg, 0.14f);
 +                int accent = (mGhosttyConfig.getPaletteColor(4) != null)
 +                    ? mGhosttyConfig.getPaletteColor(4)
 +                    : 0xFF7AA2F7;
@@ -6346,7 +6346,7 @@ index 534936f..9101139 100644
      public static final String TERMUX_GITHUB_REPO_NAME = "termux-app"; // Default: "termux-app"
      /** Termux GitHub repo url */
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
-index 4fbbf1e..4bcba1c 100644
+index 4fbbf1e..3b37397 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
 @@ -208,6 +208,14 @@ public final class ExtraKeysView extends GridLayout {
@@ -6364,7 +6364,7 @@ index 4fbbf1e..4bcba1c 100644
  
      public ExtraKeysView(Context context, AttributeSet attrs) {
          super(context, attrs);
-@@ -332,6 +340,97 @@ public final class ExtraKeysView extends GridLayout {
+@@ -332,6 +340,95 @@ public final class ExtraKeysView extends GridLayout {
          mButtonTextAllCaps = buttonTextAllCaps;
      }
  
@@ -6412,13 +6412,11 @@ index 4fbbf1e..4bcba1c 100644
 +        gd.setCornerRadius(dpToPxF(7f));
 +        if (pressed) {
 +            gd.setColor(mKeycapPressedColor);
-+            gd.setStroke(dpToPx(1), mKeycapActiveAccentColor);
 +        } else if (active || locked) {
-+            gd.setColor(blendColor(mKeycapBackgroundColor, mKeycapActiveAccentColor, locked ? 0.30f : 0.18f));
-+            gd.setStroke(Math.max(1, dpToPx(locked ? 1.5f : 1f)), mKeycapActiveAccentColor);
++            gd.setColor(blendColor(mKeycapBarBackgroundColor, mKeycapActiveAccentColor, locked ? 0.28f : 0.18f));
 +        } else {
-+            gd.setColor(mKeycapBackgroundColor);
-+            gd.setStroke(Math.max(1, dpToPx(1)), mKeycapBorderColor);
++            // Borderless flat Ghostty look: idle keys match the bar background seamlessly.
++            gd.setColor(android.graphics.Color.TRANSPARENT);
 +        }
 +        view.setBackground(gd);
 +        if (view instanceof MaterialButton) {
@@ -6462,7 +6460,7 @@ index 4fbbf1e..4bcba1c 100644
  
      /** Get {@link #mLongPressTimeout}. */
      public int getLongPressTimeout() {
-@@ -397,6 +496,14 @@ public final class ExtraKeysView extends GridLayout {
+@@ -397,6 +494,14 @@ public final class ExtraKeysView extends GridLayout {
          setRowCount(buttons.length);
          setColumnCount(maximumLength(buttons));
  
@@ -6477,7 +6475,7 @@ index 4fbbf1e..4bcba1c 100644
          for (int row = 0; row < buttons.length; row++) {
              for (int col = 0; col < buttons[row].length; col++) {
                  final ExtraKeyButton buttonInfo = buttons[row][col];
-@@ -413,6 +520,19 @@ public final class ExtraKeysView extends GridLayout {
+@@ -413,6 +518,19 @@ public final class ExtraKeysView extends GridLayout {
                  button.setTextColor(mButtonTextColor);
                  button.setAllCaps(mButtonTextAllCaps);
                  button.setPadding(0, 0, 0, 0);
@@ -6497,7 +6495,7 @@ index 4fbbf1e..4bcba1c 100644
  
                  button.setOnClickListener(view -> {
                      performExtraKeyButtonHapticFeedback(view, buttonInfo, button);
-@@ -420,9 +540,11 @@ public final class ExtraKeysView extends GridLayout {
+@@ -420,9 +538,11 @@ public final class ExtraKeysView extends GridLayout {
                  });
  
                  button.setOnTouchListener((view, event) -> {
@@ -6510,7 +6508,7 @@ index 4fbbf1e..4bcba1c 100644
                              // Start long press scheduled executors which will be stopped in next MotionEvent
                              startScheduledExecutors(view, buttonInfo, button);
                              return true;
-@@ -432,23 +554,22 @@ public final class ExtraKeysView extends GridLayout {
+@@ -432,23 +552,22 @@ public final class ExtraKeysView extends GridLayout {
                                  // Show popup on swipe up
                                  if (mPopupWindow == null && event.getY() < 0) {
                                      stopScheduledExecutors();
@@ -6537,7 +6535,7 @@ index 4fbbf1e..4bcba1c 100644
                              stopScheduledExecutors();
                              // If ACTION_UP up was not from a repetitive key or was with a key with a popup button
                              if (mLongPressCount == 0 || mPopupWindow != null) {
-@@ -462,6 +583,9 @@ public final class ExtraKeysView extends GridLayout {
+@@ -462,6 +581,9 @@ public final class ExtraKeysView extends GridLayout {
                                      view.performClick();
                                  }
                              }
@@ -6547,7 +6545,7 @@ index 4fbbf1e..4bcba1c 100644
                              return true;
  
                          default:
-@@ -476,7 +600,7 @@ public final class ExtraKeysView extends GridLayout {
+@@ -476,7 +598,7 @@ public final class ExtraKeysView extends GridLayout {
                  } else {
                      param.height = 0;
                  }
@@ -6556,7 +6554,7 @@ index 4fbbf1e..4bcba1c 100644
                  param.columnSpec = GridLayout.spec(col, GridLayout.FILL, 1.f);
                  param.rowSpec = GridLayout.spec(row, GridLayout.FILL, 1.f);
                  button.setLayoutParams(param);
-@@ -606,14 +730,30 @@ public final class ExtraKeysView extends GridLayout {
+@@ -606,14 +728,30 @@ public final class ExtraKeysView extends GridLayout {
          button.setMinimumHeight(0);
          button.setWidth(width);
          button.setHeight(height);
