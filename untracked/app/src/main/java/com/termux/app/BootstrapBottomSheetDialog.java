@@ -324,8 +324,8 @@ public final class BootstrapBottomSheetDialog {
         int target1 = (activePage == 1) ? activeW : inactiveW;
         int target2 = (activePage == 2) ? activeW : inactiveW;
 
-        mDot1.setBackgroundResource(activePage == 1 ? R.drawable.bg_pill_primary : R.drawable.bg_pill_secondary);
-        mDot2.setBackgroundResource(activePage == 2 ? R.drawable.bg_pill_primary : R.drawable.bg_pill_secondary);
+        mDot1.setBackground(makeDotDrawable(activePage == 1 ? 0xFF7AA2F7 : 0xFF2E3440, density));
+        mDot2.setBackground(makeDotDrawable(activePage == 2 ? 0xFF7AA2F7 : 0xFF2E3440, density));
 
         if (!animate) {
             setDotWidth(mDot1, target1);
@@ -341,6 +341,15 @@ public final class BootstrapBottomSheetDialog {
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) dot.getLayoutParams();
         lp.width = widthPx;
         dot.setLayoutParams(lp);
+    }
+
+    @NonNull
+    private static android.graphics.drawable.GradientDrawable makeDotDrawable(int color, float density) {
+        android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+        gd.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        gd.setColor(color);
+        gd.setCornerRadius(99f * density);
+        return gd;
     }
 
     private static void animateDotWidth(@NonNull View dot, int targetWidthPx) {
