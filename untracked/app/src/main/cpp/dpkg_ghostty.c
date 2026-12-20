@@ -492,6 +492,72 @@ static char *set_stanza_status(const char *control, const char *new_status) {
     return out;
 }
 
+static int unpack_one_deb(const char *deb_path, const char *info_dir) {
+    char tmpl[PATH_MAX];
+    snprintf(tmpl, sizeof(tmpl), "%s/tmp/dpkg-ghostty.XXXXXX", g_prefix);
+    mkdirs(g_prefix, 0755);
+    char tmp_parent[PATH_MAX];
+    snprintf(tmp_parent, sizeof(tmp_parent), "%s/tmp", g_prefix);
+    mkdirs(tmp_parent, 0700);
+    if (!mkdtemp(tmpl)) {
+        fprintf(stderr, "dpkg-ghostty: mkdtemp failed: %s\n", strerror(errno));
+        return 2;
+    }
+
+    char ctrl_arc[PATH_MAX], data_arc[PATH_MAX];
+    char ctrl_dir[PATH_MAX], data_dir[PATH_MAX];
+    snprintf(ctrl_dir, sizeof(ctrl_dir), "%s/ctrl", tmpl);
+    snprintf(data_dir, sizeof(data_dir), "%s/data", tmpl);
+
+    if (!extract_ar(deb_path, tmpl, ctrl_arc, sizeof(ctrl_arc), data_arc, sizeof(data_arc)) ||
+        !extract_tar(ctrl_arc, ctrl_dir) ||
+        !extract_tar(data_arc, data_dir)) {
+        fprintf(stderr, "dpkg-ghostty: failed extracting '%s'\n", deb_path);
+        rm_rf(tmpl);
+        return 2;
+    }
+
+    char ctrl_path[PATH_MAX];
+    snprintf(ctrl_path, sizeof(ctrl_path), "%s/control", ctrl_dir);
+    char *ctrl_text = read_file_all(ctrl_path);
+    if (!ctrl_text) {
+        fprintf(stderr, "dpkg-ghostty: missing control file in '%s'\n", deb_path);
+        rm_rf(tmpl);
+        return 2;
+    }
+
+    char pkg[256], ver[256];
+    extract_field(ctrl_text, "Package", pkg, sizeof(pkg));
+    extract_field(ctrl_text, "Version", ver, sizeof(ver));
+    printf("Unpacking %s (%s) ...\n", pkg, ver);
+    status_printf("processing: upgrade: %s\n", pkg);
+    status_printf("status: %s: half-installed\n", pkg);
+    status_printf("status: %s: unpacked\n", pkg);
+
+    char list_path[PATH_MAX];
+    snprintf(list_path, sizeof(list_path), "%s/%s.list", info_dir, pkg);
+    FILE *list_fp = fopen(list_path, "wb");
+
+    char relocated_src[PATH_MAX];
+    snprintf(relocated_src, sizeof(relocated_src), "%s%s", data_dir, OLD_PREFIX);
+    if (access(relocated_src, F_OK) == 0) {
+        relocate_tree(relocated_src, "", list_fp);
+    } else {
+        /* Fallback: extract straight from data_dir if package has no com.termux prefix */
+        relocate_tree(data_dir, "", list_fp);
+    }
+    if (list_fp) fclose(list_fp);
+
+    char *new_stanza = set_stanza_status(ctrl_text, "install ok unpacked");
+    if (new_stanza) {
+        update_status_file(pkg, new_stanza);
+        free(new_stanza);
+    }
+    free(ctrl_text);
+    rm_rf(tmpl);
+    return 0;
+}
+
 static int cmd_unpack(int count, char **debs) {
     char info_dir[PATH_MAX];
     snprintf(info_dir, sizeof(info_dir), "%s/info", g_admindir);
@@ -499,70 +565,24 @@ static int cmd_unpack(int count, char **debs) {
 
     int rc = 0;
     for (int i = 0; i < count; i++) {
-        char tmpl[PATH_MAX];
-        snprintf(tmpl, sizeof(tmpl), "%s/tmp/dpkg-ghostty.XXXXXX", g_prefix);
-        mkdirs(g_prefix, 0755);
-        char tmp_parent[PATH_MAX];
-        snprintf(tmp_parent, sizeof(tmp_parent), "%s/tmp", g_prefix);
-        mkdirs(tmp_parent, 0700);
-        if (!mkdtemp(tmpl)) {
-            fprintf(stderr, "dpkg-ghostty: mkdtemp failed: %s\n", strerror(errno));
-            return 2;
-        }
-
-        char ctrl_arc[PATH_MAX], data_arc[PATH_MAX];
-        char ctrl_dir[PATH_MAX], data_dir[PATH_MAX];
-        snprintf(ctrl_dir, sizeof(ctrl_dir), "%s/ctrl", tmpl);
-        snprintf(data_dir, sizeof(data_dir), "%s/data", tmpl);
-
-        if (!extract_ar(debs[i], tmpl, ctrl_arc, sizeof(ctrl_arc), data_arc, sizeof(data_arc)) ||
-            !extract_tar(ctrl_arc, ctrl_dir) ||
-            !extract_tar(data_arc, data_dir)) {
-            fprintf(stderr, "dpkg-ghostty: failed extracting '%s'\n", debs[i]);
-            rm_rf(tmpl);
-            rc = 2;
+        struct stat st;
+        if (stat(debs[i], &st) == 0 && S_ISDIR(st.st_mode)) {
+            /* apt passes --unpack -R <tmp-dir> containing symlinks to *.deb files */
+            DIR *d = opendir(debs[i]);
+            if (!d) continue;
+            struct dirent *ent;
+            while ((ent = readdir(d)) != NULL) {
+                size_t nl = strlen(ent->d_name);
+                if (nl > 4 && strcmp(ent->d_name + nl - 4, ".deb") == 0) {
+                    char child[PATH_MAX];
+                    snprintf(child, sizeof(child), "%s/%s", debs[i], ent->d_name);
+                    if (unpack_one_deb(child, info_dir) != 0) rc = 2;
+                }
+            }
+            closedir(d);
             continue;
         }
-
-        char ctrl_path[PATH_MAX];
-        snprintf(ctrl_path, sizeof(ctrl_path), "%s/control", ctrl_dir);
-        char *ctrl_text = read_file_all(ctrl_path);
-        if (!ctrl_text) {
-            fprintf(stderr, "dpkg-ghostty: missing control file in '%s'\n", debs[i]);
-            rm_rf(tmpl);
-            rc = 2;
-            continue;
-        }
-
-        char pkg[256], ver[256];
-        extract_field(ctrl_text, "Package", pkg, sizeof(pkg));
-        extract_field(ctrl_text, "Version", ver, sizeof(ver));
-        printf("Unpacking %s (%s) ...\n", pkg, ver);
-        status_printf("processing: upgrade: %s\n", pkg);
-        status_printf("status: %s: half-installed\n", pkg);
-        status_printf("status: %s: unpacked\n", pkg);
-
-        char list_path[PATH_MAX];
-        snprintf(list_path, sizeof(list_path), "%s/%s.list", info_dir, pkg);
-        FILE *list_fp = fopen(list_path, "wb");
-
-        char relocated_src[PATH_MAX];
-        snprintf(relocated_src, sizeof(relocated_src), "%s%s", data_dir, OLD_PREFIX);
-        if (access(relocated_src, F_OK) == 0) {
-            relocate_tree(relocated_src, "", list_fp);
-        } else {
-            /* Fallback: extract straight from data_dir if package has no com.termux prefix */
-            relocate_tree(data_dir, "", list_fp);
-        }
-        if (list_fp) fclose(list_fp);
-
-        char *new_stanza = set_stanza_status(ctrl_text, "install ok unpacked");
-        if (new_stanza) {
-            update_status_file(pkg, new_stanza);
-            free(new_stanza);
-        }
-        free(ctrl_text);
-        rm_rf(tmpl);
+        if (unpack_one_deb(debs[i], info_dir) != 0) rc = 2;
     }
     return rc;
 }
