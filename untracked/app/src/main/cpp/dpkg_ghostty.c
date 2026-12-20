@@ -724,7 +724,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    enum { CMD_NONE, CMD_UNPACK, CMD_CONFIGURE, CMD_REMOVE } cmd = CMD_NONE;
+    enum { CMD_NONE, CMD_UNPACK, CMD_CONFIGURE, CMD_REMOVE, CMD_SET_SELECTIONS, CMD_GET_SELECTIONS } cmd = CMD_NONE;
     bool pending = false;
     char **items = calloc((size_t)argc + 1, sizeof(char *));
     int nitems = 0;
@@ -739,6 +739,10 @@ int main(int argc, char **argv) {
             printf("%s\n", ARCH_NAME);
             free(items);
             return 0;
+        } else if (strcmp(a, "--set-selections") == 0) {
+            cmd = CMD_SET_SELECTIONS;
+        } else if (strcmp(a, "--get-selections") == 0) {
+            cmd = CMD_GET_SELECTIONS;
         } else if (strcmp(a, "--status-fd") == 0 && i + 1 < argc) {
             g_status_fd = atoi(argv[++i]);
         } else if (strncmp(a, "--status-fd=", 12) == 0) {
@@ -768,6 +772,38 @@ int main(int argc, char **argv) {
         rc = cmd_configure(nitems, items, pending || nitems == 0);
     } else if (cmd == CMD_REMOVE) {
         rc = cmd_remove(nitems, items);
+    } else if (cmd == CMD_SET_SELECTIONS) {
+        char buf[4096];
+        while (fgets(buf, sizeof(buf), stdin) != NULL) {
+            /* Consume apt's selection state stream cleanly */
+        }
+        rc = 0;
+    } else if (cmd == CMD_GET_SELECTIONS) {
+        char status_path[PATH_MAX];
+        snprintf(status_path, sizeof(status_path), "%s/status", g_admindir);
+        char *all_text = read_file_all(status_path);
+        if (all_text) {
+            char *p = all_text;
+            while (*p) {
+                while (*p == '\n') p++;
+                if (!*p) break;
+                char *end = strstr(p, "\n\n");
+                size_t len = end ? (size_t)(end - p) : strlen(p);
+                char saved = p[len];
+                p[len] = '\0';
+                char pkg[256], status[256];
+                extract_field(p, "Package", pkg, sizeof(pkg));
+                extract_field(p, "Status", status, sizeof(status));
+                if (pkg[0] && strstr(status, "installed")) {
+                    printf("%s\t\t\t\t\tinstall\n", pkg);
+                }
+                p[len] = saved;
+                if (!end) break;
+                p = end + 2;
+            }
+            free(all_text);
+        }
+        rc = 0;
     }
     free(items);
     return rc;

@@ -210,7 +210,7 @@ index 0c9f741..f3459cf 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..bcb520f 100644
+index b141499..efb3af7 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -245,7 +245,7 @@ index b141499..bcb520f 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,37 @@ final class TermuxInstaller {
+@@ -107,6 +116,38 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -266,7 +266,8 @@ index b141499..bcb520f 100644
 +                            String existing = new String(java.nio.file.Files.readAllBytes(aptConf.toPath()), StandardCharsets.UTF_8);
 +                            needsCloneRepair = !existing.contains("Dir::Bin::apt-key")
 +                                || !existing.contains("Acquire::https::CaInfo")
-+                                || !existing.contains("libdpkg-ghostty.so");
++                                || !existing.contains("libdpkg-ghostty.so")
++                                || !java.nio.file.Files.isSymbolicLink(new File(TERMUX_PREFIX_DIR_PATH, "bin/dpkg").toPath());
 +                        } catch (Exception ignored) {
 +                            needsCloneRepair = true;
 +                        }
@@ -283,7 +284,7 @@ index b141499..bcb520f 100644
                  whenDone.run();
                  return;
              }
-@@ -114,129 +154,290 @@ final class TermuxInstaller {
+@@ -114,129 +155,306 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -548,6 +549,23 @@ index b141499..bcb520f 100644
 +            String prefix = TERMUX_PREFIX_DIR_PATH;
 +            String dpkgGhostty = new File(activity.getApplicationInfo().nativeLibraryDir, "libdpkg-ghostty.so").getAbsolutePath();
 +            String dpkgBin = new File(dpkgGhostty).canExecute() ? dpkgGhostty : (prefix + "/bin/dpkg");
++            if (new File(dpkgGhostty).canExecute()) {
++                // Redirect bare `dpkg` calls (e.g. apt's `dpkg --set-selections`) to libdpkg-ghostty.so too.
++                try {
++                    File binDpkg = new File(prefix, "bin/dpkg");
++                    File binDpkgOrig = new File(prefix, "bin/dpkg.orig");
++                    if (binDpkg.exists() && !java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) && !binDpkgOrig.exists()) {
++                        binDpkg.renameTo(binDpkgOrig);
++                    }
++                    if (!java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) || !dpkgGhostty.equals(Os.readlink(binDpkg.getAbsolutePath()))) {
++                        binDpkg.delete();
++                        Os.symlink(dpkgGhostty, binDpkg.getAbsolutePath());
++                    }
++                } catch (Exception e) {
++                    sink.log("[WARN] Failed linking bin/dpkg to libdpkg-ghostty.so: " + e.getMessage());
+                 }
+             }
+-        }.start();
 +            String content =
 +                "Dir \"" + prefix + "\";\n" +
 +                "Dir::State \"" + prefix + "/var/lib/apt\";\n" +
@@ -598,9 +616,8 @@ index b141499..bcb520f 100644
 +            if (children != null) {
 +                for (File child : children) {
 +                    if (child.isFile()) targets.add(child);
-                 }
-             }
--        }.start();
++                }
++            }
 +        }
 +
 +        int patched = 0;

@@ -49,7 +49,7 @@ if [[ "${RELEASE_BUILD:-0}" == "1" ]]; then
   if [[ -n "${RELEASE_TAG:-${BUILDKITE_TAG:-}}" ]]; then
     GRADLE_ARGS+=("-PghosttyReleaseTag=${RELEASE_TAG:-${BUILDKITE_TAG:-}}")
   fi
-  GRADLE_ARGS+=("-PsplitAPKsForReleaseBuilds=1")
+  export TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS=1
   ./gradlew "${GRADLE_ARGS[@]}" :app:assembleRelease
   ls -lh app/build/outputs/apk/release/*.apk
 else
