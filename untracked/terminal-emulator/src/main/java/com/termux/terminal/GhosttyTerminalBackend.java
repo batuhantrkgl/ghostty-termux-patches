@@ -214,6 +214,8 @@ public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
         if (r1 > r2) {
             int tmp = r1; r1 = r2; r2 = tmp;
             tmp = x1; x1 = x2; x2 = tmp;
+        } else if (r1 == r2 && x1 > x2) {
+            int tmp = x1; x1 = x2; x2 = tmp;
         }
         StringBuilder sb = new StringBuilder();
         for (int r = r1; r <= r2; r++) {
