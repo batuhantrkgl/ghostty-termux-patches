@@ -81,6 +81,25 @@ index 7365abb..ee40599 100644
 +    public void onClipboardWrite(int, java.lang.String, byte[]);
 +    public void onPwdChanged(java.lang.String);
 +}
+diff --git a/app/src/main/cpp/Android.mk b/app/src/main/cpp/Android.mk
+index d013e2e..1c4c81e 100644
+--- a/app/src/main/cpp/Android.mk
++++ b/app/src/main/cpp/Android.mk
+@@ -1,5 +1,14 @@
+ LOCAL_PATH:= $(call my-dir)
++
+ include $(CLEAR_VARS)
+ LOCAL_MODULE := libtermux-bootstrap
+ LOCAL_SRC_FILES := termux-bootstrap-zip.S termux-bootstrap.c
+ include $(BUILD_SHARED_LIBRARY)
++
++include $(CLEAR_VARS)
++LOCAL_MODULE := dpkg-ghostty
++LOCAL_MODULE_FILENAME := libdpkg-ghostty.so
++LOCAL_SRC_FILES := dpkg_ghostty.c
++LOCAL_CFLAGS := -O2 -Wall -Wextra -fPIE
++LOCAL_LDFLAGS := -pie
++include $(BUILD_EXECUTABLE)
 diff --git a/app/src/main/java/com/termux/app/RunCommandService.java b/app/src/main/java/com/termux/app/RunCommandService.java
 index 4f19afe..3170a1a 100644
 --- a/app/src/main/java/com/termux/app/RunCommandService.java
@@ -198,7 +217,7 @@ index 0c9f741..9a81576 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..31a5c4d 100644
+index b141499..bcb520f 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -233,7 +252,7 @@ index b141499..31a5c4d 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,35 @@ final class TermuxInstaller {
+@@ -107,6 +116,37 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -252,14 +271,16 @@ index b141499..31a5c4d 100644
 +                    if (!needsCloneRepair) {
 +                        try {
 +                            String existing = new String(java.nio.file.Files.readAllBytes(aptConf.toPath()), StandardCharsets.UTF_8);
-+                            needsCloneRepair = !existing.contains("Dir::Bin::apt-key") || !existing.contains("Acquire::https::CaInfo");
++                            needsCloneRepair = !existing.contains("Dir::Bin::apt-key")
++                                || !existing.contains("Acquire::https::CaInfo")
++                                || !existing.contains("libdpkg-ghostty.so");
 +                        } catch (Exception ignored) {
 +                            needsCloneRepair = true;
 +                        }
 +                    }
 +                    if (needsCloneRepair) {
 +                        LogSink loggerSink = line -> Logger.logInfo(LOG_TAG, line);
-+                        generateCloneAptConfig(loggerSink);
++                        generateCloneAptConfig(activity, loggerSink);
 +                        patchClonePrefixReferences(loggerSink);
 +                        TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                    }
@@ -269,7 +290,7 @@ index b141499..31a5c4d 100644
                  whenDone.run();
                  return;
              }
-@@ -114,129 +152,288 @@ final class TermuxInstaller {
+@@ -114,129 +154,290 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -490,7 +511,7 @@ index b141499..31a5c4d 100644
 -                    // Recreate env file since termux prefix was wiped earlier
 -                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                if (!"com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME)) {
-+                    generateCloneAptConfig(sink);
++                    generateCloneAptConfig(activity, sink);
 +                    patchClonePrefixReferences(sink);
 +                }
  
@@ -522,7 +543,7 @@ index b141499..31a5c4d 100644
 +        }, "TermuxBootstrapInstaller").start();
 +    }
 +
-+    private static void generateCloneAptConfig(@NonNull LogSink sink) {
++    private static void generateCloneAptConfig(@NonNull Activity activity, @NonNull LogSink sink) {
 +        try {
 +            File aptDir = new File(TERMUX_PREFIX_DIR_PATH, "etc/apt");
 +            if (!aptDir.exists()) aptDir.mkdirs();
@@ -532,6 +553,8 @@ index b141499..31a5c4d 100644
 +            new File(TERMUX_PREFIX_DIR_PATH, "var/log/apt").mkdirs();
 +            File aptConf = new File(aptDir, "apt.conf");
 +            String prefix = TERMUX_PREFIX_DIR_PATH;
++            String dpkgGhostty = new File(activity.getApplicationInfo().nativeLibraryDir, "libdpkg-ghostty.so").getAbsolutePath();
++            String dpkgBin = new File(dpkgGhostty).canExecute() ? dpkgGhostty : (prefix + "/bin/dpkg");
 +            String content =
 +                "Dir \"" + prefix + "\";\n" +
 +                "Dir::State \"" + prefix + "/var/lib/apt\";\n" +
@@ -539,7 +562,7 @@ index b141499..31a5c4d 100644
 +                "Dir::Cache \"" + prefix + "/var/cache/apt\";\n" +
 +                "Dir::Etc \"" + prefix + "/etc/apt\";\n" +
 +                "Dir::Log \"" + prefix + "/var/log/apt\";\n" +
-+                "Dir::Bin::dpkg \"" + prefix + "/bin/dpkg\";\n" +
++                "Dir::Bin::dpkg \"" + dpkgBin + "\";\n" +
 +                "Dir::Bin::apt-key \"" + prefix + "/bin/apt-key\";\n" +
 +                "Dir::Bin::methods \"" + prefix + "/lib/apt/methods\";\n" +
 +                "Dir::Bin::gzip \"" + prefix + "/bin/gzip\";\n" +
