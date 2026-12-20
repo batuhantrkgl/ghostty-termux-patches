@@ -5772,7 +5772,7 @@ index 787902c..85a5218 100644
      public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
                               int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
-index f4f82ad..e4b42db 100644
+index f4f82ad..c003301 100644
 --- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
 +++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
 @@ -37,6 +37,9 @@ import android.widget.Scroller;
@@ -5785,7 +5785,7 @@ index f4f82ad..e4b42db 100644
  import com.termux.terminal.KeyHandler;
  import com.termux.terminal.TerminalEmulator;
  import com.termux.terminal.TerminalSession;
-@@ -55,6 +58,20 @@ public final class TerminalView extends View {
+@@ -55,6 +58,21 @@ public final class TerminalView extends View {
  
      public TerminalRenderer mRenderer;
  
@@ -5802,11 +5802,67 @@ index f4f82ad..e4b42db 100644
 +    private int[] mThemePaletteOverrides;
 +    private Integer mCursorStyleOverride;
 +    private Boolean mCursorBlinkOverride;
++    private final long[] mGhosttyScrollbar = new long[3];
 +
      public TerminalViewClient mClient;
  
      private TextSelectionCursorController mTextSelectionCursorController;
-@@ -513,12 +530,68 @@ public final class TerminalView extends View {
+@@ -162,6 +180,22 @@ public final class TerminalView extends View {
+                     return true;
+                 }
+                 requestFocus();
++                GhosttyTerminalBackend backend = (mTermSession != null) ? mTermSession.getGhosttyBackend() : null;
++                if (backend != null && backend.isValid()) {
++                    int[] colRow = getColumnAndRow(event, true);
++                    String url = backend.getUrlAtLocation(colRow[0], colRow[1]);
++                    if (url != null) {
++                        try {
++                            android.content.Intent intent = new android.content.Intent(
++                                android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
++                            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
++                            getContext().startActivity(intent);
++                            return true;
++                        } catch (android.content.ActivityNotFoundException ignored) {
++                            // Fall through to standard tap handling.
++                        }
++                    }
++                }
+                 mClient.onSingleTapUp(event);
+                 return true;
+             }
+@@ -439,16 +473,31 @@ public final class TerminalView extends View {
+ 
+     @Override
+     protected int computeVerticalScrollRange() {
++        GhosttyTerminalBackend backend = (mTermSession != null) ? mTermSession.getGhosttyBackend() : null;
++        if (backend != null && backend.isValid()) {
++            backend.getScrollbar(mGhosttyScrollbar);
++            return Math.max(1, (int) mGhosttyScrollbar[0]);
++        }
+         return mEmulator == null ? 1 : mEmulator.getScreen().getActiveRows();
+     }
+ 
+     @Override
+     protected int computeVerticalScrollExtent() {
++        GhosttyTerminalBackend backend = (mTermSession != null) ? mTermSession.getGhosttyBackend() : null;
++        if (backend != null && backend.isValid()) {
++            backend.getScrollbar(mGhosttyScrollbar);
++            return Math.max(1, (int) mGhosttyScrollbar[2]);
++        }
+         return mEmulator == null ? 1 : mEmulator.mRows;
+     }
+ 
+     @Override
+     protected int computeVerticalScrollOffset() {
++        GhosttyTerminalBackend backend = (mTermSession != null) ? mTermSession.getGhosttyBackend() : null;
++        if (backend != null && backend.isValid()) {
++            backend.getScrollbar(mGhosttyScrollbar);
++            return Math.max(0, (int) mGhosttyScrollbar[1]);
++        }
+         return mEmulator == null ? 1 : mEmulator.getScreen().getActiveRows() + mTopRow - mEmulator.mRows;
+     }
+ 
+@@ -513,12 +562,68 @@ public final class TerminalView extends View {
       * @param textSize the new font size, in density-independent pixels.
       */
      public void setTextSize(int textSize) {
@@ -5876,7 +5932,7 @@ index f4f82ad..e4b42db 100644
          updateSize();
          invalidate();
      }
-@@ -575,6 +648,20 @@ public final class TerminalView extends View {
+@@ -575,6 +680,20 @@ public final class TerminalView extends View {
      void doScroll(MotionEvent event, int rowsDown) {
          boolean up = rowsDown < 0;
          int amount = Math.abs(rowsDown);
@@ -5897,7 +5953,7 @@ index f4f82ad..e4b42db 100644
          for (int i = 0; i < amount; i++) {
              if (mEmulator.isMouseTrackingActive()) {
                  sendMouseEventCode(event, up ? TerminalEmulator.MOUSE_WHEELUP_BUTTON : TerminalEmulator.MOUSE_WHEELDOWN_BUTTON, true);
-@@ -798,6 +885,27 @@ public final class TerminalView extends View {
+@@ -798,6 +917,27 @@ public final class TerminalView extends View {
          if (event.isAltPressed() || leftAltDown) keyMod |= KeyHandler.KEYMOD_ALT;
          if (shiftDown) keyMod |= KeyHandler.KEYMOD_SHIFT;
          if (event.isNumLockOn()) keyMod |= KeyHandler.KEYMOD_NUM_LOCK;
@@ -5925,7 +5981,7 @@ index f4f82ad..e4b42db 100644
          // https://github.com/termux/termux-app/issues/731
          if (!event.isFunctionPressed() && handleKeyCode(keyCode, keyMod)) {
              if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) mClient.logInfo(LOG_TAG, "handleKeyCode() took key event");
-@@ -983,9 +1091,9 @@ public final class TerminalView extends View {
+@@ -983,9 +1123,9 @@ public final class TerminalView extends View {
  
      /** Check if the terminal size in rows and columns should be updated. */
      public void updateSize() {
@@ -5938,7 +5994,7 @@ index f4f82ad..e4b42db 100644
  
          // Set to 80 and 24 if you want to enable vttest.
          int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
-@@ -1021,7 +1129,7 @@ public final class TerminalView extends View {
+@@ -1021,7 +1161,7 @@ public final class TerminalView extends View {
      @Override
      protected void onDraw(Canvas canvas) {
          if (mEmulator == null) {
@@ -5947,7 +6003,7 @@ index f4f82ad..e4b42db 100644
          } else {
              // render the terminal view and highlight any selected text
              int[] sel = mDefaultSelectors;
-@@ -1029,7 +1137,15 @@ public final class TerminalView extends View {
+@@ -1029,7 +1169,15 @@ public final class TerminalView extends View {
                  mTextSelectionCursorController.getSelectors(sel);
              }
  
@@ -5964,7 +6020,7 @@ index f4f82ad..e4b42db 100644
  
              // render the text selection handles
              renderTextSelection();
-@@ -1041,6 +1157,10 @@ public final class TerminalView extends View {
+@@ -1041,6 +1189,10 @@ public final class TerminalView extends View {
      }
  
      private CharSequence getText() {
@@ -5975,7 +6031,7 @@ index f4f82ad..e4b42db 100644
          return mEmulator.getScreen().getSelectedText(0, mTopRow, mEmulator.mColumns, mTopRow + mEmulator.mRows);
      }
  
-@@ -1438,6 +1558,20 @@ public final class TerminalView extends View {
+@@ -1438,6 +1590,20 @@ public final class TerminalView extends View {
      }
  
      public void stopTextSelectionMode() {

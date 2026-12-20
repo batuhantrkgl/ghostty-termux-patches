@@ -249,6 +249,53 @@ public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
         return sb.toString();
     }
 
+    public synchronized String getUrlAtLocation(int col, int row) {
+        if (mLastGridText == null || row < 0 || row >= mRows || col < 0 || col >= mCols) return null;
+        StringBuilder line = new StringBuilder(mCols);
+        for (int c = 0; c < mCols; c++) {
+            String cell = mLastGridText[row * mCols + c];
+            line.append(cell != null ? cell : " ");
+        }
+        return extractUrlAtColumn(line.toString(), col);
+    }
+
+    /**
+     * Extracts an {@code http://} or {@code https://} URL spanning {@code col} in {@code line},
+     * trimming enclosing brackets/quotes and trailing punctuation.
+     */
+    public static String extractUrlAtColumn(String line, int col) {
+        if (line == null || col < 0 || col >= line.length()) return null;
+        if (Character.isWhitespace(line.charAt(col))) return null;
+
+        int start = col;
+        int end = col;
+        while (start > 0 && !Character.isWhitespace(line.charAt(start - 1))) start--;
+        while (end < line.length() - 1 && !Character.isWhitespace(line.charAt(end + 1))) end++;
+
+        String token = line.substring(start, end + 1);
+        int schemeIdx = token.indexOf("https://");
+        if (schemeIdx < 0) {
+            schemeIdx = token.indexOf("http://");
+        }
+        if (schemeIdx < 0) return null;
+
+        int urlStart = start + schemeIdx;
+        int urlEnd = end;
+        while (urlEnd > urlStart && isTrailingUrlPunctuation(line.charAt(urlEnd))) {
+            urlEnd--;
+        }
+        if (col < urlStart || col > urlEnd) return null;
+
+        String url = line.substring(urlStart, urlEnd + 1);
+        if ("http://".equals(url) || "https://".equals(url)) return null;
+        return url;
+    }
+
+    private static boolean isTrailingUrlPunctuation(char ch) {
+        return ch == '.' || ch == ',' || ch == ';' || ch == ':' || ch == '!'
+            || ch == '?' || ch == ')' || ch == ']' || ch == '>' || ch == '"' || ch == '\'';
+    }
+
     private static boolean isWhitespaceCell(String s) {
         return s == null || s.isEmpty() || " ".equals(s);
     }
