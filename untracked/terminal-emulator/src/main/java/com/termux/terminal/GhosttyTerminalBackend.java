@@ -1,0 +1,298 @@
+package com.termux.terminal;
+
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Managed wrapper around {@link GhosttyNative} for a single terminal session.
+ * <p>
+ * Safe to reference on JVM unit tests where {@code libtermux-ghostty.so} is not present:
+ * {@link #isAvailable()} returns {@code false} and {@link #createIfAvailable} returns {@code null}.
+ */
+public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
+
+    public interface Listener {
+        void onWritePty(byte[] data);
+        void onTitleChanged(String title);
+        void onBell();
+        void onClipboardWrite(int location, String mime, byte[] data);
+        void onPwdChanged(String pwd);
+    }
+
+    private static volatile Boolean sAvailable;
+
+    public static boolean isAvailable() {
+        Boolean cached = sAvailable;
+        if (cached != null) return cached;
+        synchronized (GhosttyTerminalBackend.class) {
+            if (sAvailable == null) {
+                try {
+                    // Triggers GhosttyNative static initializer (System.loadLibrary("termux-ghostty")).
+                    GhosttyNative.nativeIsAtBottom(0L);
+                    sAvailable = Boolean.TRUE;
+                } catch (UnsatisfiedLinkError | NoClassDefFoundError e) {
+                    sAvailable = Boolean.FALSE;
+                }
+            }
+            return sAvailable;
+        }
+    }
+
+    public static GhosttyTerminalBackend createIfAvailable(
+        int cols, int rows, int cellWidthPx, int cellHeightPx, Listener listener) {
+        if (!isAvailable()) return null;
+        long handle = GhosttyNative.nativeCreate(cols, rows, cellWidthPx, cellHeightPx, null);
+        // Re-create with callback wired directly to the backend instance.
+        if (handle != 0L) {
+            GhosttyNative.nativeDestroy(handle);
+        }
+        return new GhosttyTerminalBackend(cols, rows, cellWidthPx, cellHeightPx, listener);
+    }
+
+    private long mHandle;
+    private final Listener mListener;
+    private volatile String mTitle;
+    private volatile String mPwd;
+
+    // Snapshot of the latest visible grid for text selection & URL/word extraction.
+    private int mCols;
+    private int mRows;
+    private String[] mLastGridText;
+
+    private GhosttyTerminalBackend(
+        int cols, int rows, int cellWidthPx, int cellHeightPx, Listener listener) {
+        mListener = listener;
+        mCols = Math.max(1, cols);
+        mRows = Math.max(1, rows);
+        mHandle = GhosttyNative.nativeCreate(mCols, mRows, cellWidthPx, cellHeightPx, this);
+        if (mHandle != 0L) {
+            // Enable Kitty graphics with a 64 MiB storage limit.
+            GhosttyNative.nativeConfigureKittyGraphics(mHandle, 64L * 1024L * 1024L, false, null);
+        }
+    }
+
+    public synchronized boolean isValid() {
+        return mHandle != 0L;
+    }
+
+    public synchronized void destroy() {
+        if (mHandle != 0L) {
+            GhosttyNative.nativeDestroy(mHandle);
+            mHandle = 0L;
+        }
+    }
+
+    public synchronized void reset() {
+        if (mHandle != 0L) {
+            GhosttyNative.nativeReset(mHandle);
+        }
+    }
+
+    public synchronized void vtWrite(byte[] data, int offset, int length) {
+        if (mHandle != 0L && data != null && length > 0) {
+            GhosttyNative.nativeVtWrite(mHandle, data, offset, length);
+        }
+    }
+
+    public synchronized void resize(int cols, int rows, int cellWidthPx, int cellHeightPx) {
+        mCols = Math.max(1, cols);
+        mRows = Math.max(1, rows);
+        if (mHandle != 0L) {
+            GhosttyNative.nativeResize(mHandle, mCols, mRows, cellWidthPx, cellHeightPx);
+        }
+    }
+
+    public synchronized void scrollViewport(int deltaRows) {
+        if (mHandle != 0L) {
+            GhosttyNative.nativeScrollViewport(mHandle, deltaRows);
+        }
+    }
+
+    public synchronized void scrollToBottom() {
+        if (mHandle != 0L) {
+            GhosttyNative.nativeScrollToBottom(mHandle);
+        }
+    }
+
+    public synchronized boolean isAtBottom() {
+        return mHandle == 0L || GhosttyNative.nativeIsAtBottom(mHandle);
+    }
+
+    public synchronized void getScrollbar(long[] outScrollbar) {
+        if (mHandle != 0L && outScrollbar != null && outScrollbar.length >= 3) {
+            GhosttyNative.nativeGetScrollbar(mHandle, outScrollbar);
+        }
+    }
+
+    public synchronized void configureKittyGraphics(long storageLimitBytes, boolean allowFile, String tempDir) {
+        if (mHandle != 0L) {
+            GhosttyNative.nativeConfigureKittyGraphics(mHandle, storageLimitBytes, allowFile, tempDir);
+        }
+    }
+
+    public synchronized int encodeKey(
+        int action, int keyCode, int mods, int consumedMods,
+        boolean composing, String utf8, int unshiftedCodepoint, byte[] outBuf) {
+        if (mHandle == 0L) return -1;
+        return GhosttyNative.nativeEncodeKey(
+            mHandle, action, keyCode, mods, consumedMods, composing, utf8, unshiftedCodepoint, outBuf);
+    }
+
+    public synchronized int getKittyKeyboardFlags() {
+        return mHandle != 0L ? GhosttyNative.nativeGetKittyKeyboardFlags(mHandle) : 0;
+    }
+
+    public synchronized int getCursorStyle() {
+        return mHandle != 0L ? GhosttyNative.nativeGetCursorStyle(mHandle) : GhosttyNative.CURSOR_STYLE_BLOCK;
+    }
+
+    public synchronized boolean isCursorVisible() {
+        return mHandle == 0L || GhosttyNative.nativeIsCursorVisible(mHandle);
+    }
+
+    public synchronized boolean isAlternateScreen() {
+        return mHandle != 0L && GhosttyNative.nativeIsAlternateScreen(mHandle);
+    }
+
+    public synchronized int getMouseMode() {
+        return mHandle != 0L ? GhosttyNative.nativeGetMouseMode(mHandle) : GhosttyNative.MOUSE_MODE_NONE;
+    }
+
+    public synchronized boolean isMouseTrackingActive() {
+        return getMouseMode() != GhosttyNative.MOUSE_MODE_NONE;
+    }
+
+    public synchronized boolean renderUpdate(
+        int[] outMeta, int[] outCells, byte[] outUtf8, int[] outImagesMeta, byte[] outImagePixels) {
+        if (mHandle == 0L) return false;
+        boolean updated = GhosttyNative.nativeRenderUpdate(
+            mHandle, outMeta, outCells, outUtf8, outImagesMeta, outImagePixels);
+        if (updated && outMeta != null && outCells != null) {
+            captureGridText(outMeta, outCells, outUtf8);
+        }
+        return updated;
+    }
+
+    private void captureGridText(int[] meta, int[] cells, byte[] utf8) {
+        int cols = meta[GhosttyNative.META_COLS];
+        int rows = meta[GhosttyNative.META_ROWS];
+        if (cols <= 0 || rows <= 0 || cells.length < cols * rows * GhosttyNative.CELL_STRIDE) return;
+
+        mCols = cols;
+        mRows = rows;
+        int total = cols * rows;
+        if (mLastGridText == null || mLastGridText.length != total) {
+            mLastGridText = new String[total];
+        }
+        for (int i = 0; i < total; i++) {
+            int base = i * GhosttyNative.CELL_STRIDE;
+            int flags = cells[base + GhosttyNative.CELL_FLAGS];
+            int wide = (flags & GhosttyNative.CELL_WIDE_MASK) >>> GhosttyNative.CELL_WIDE_SHIFT;
+            if (wide == GhosttyNative.CELL_WIDE_SPACER_TAIL || wide == GhosttyNative.CELL_WIDE_SPACER_HEAD) {
+                mLastGridText[i] = "";
+                continue;
+            }
+            int utf8Info = cells[base + GhosttyNative.CELL_UTF8_INFO];
+            int utf8Len = (utf8Info >>> 24) & 0xFF;
+            int utf8Off = utf8Info & 0x00FFFFFF;
+            if (utf8Len > 0 && utf8 != null && utf8Off + utf8Len <= utf8.length) {
+                mLastGridText[i] = new String(utf8, utf8Off, utf8Len, StandardCharsets.UTF_8);
+            } else {
+                int cp = cells[base + GhosttyNative.CELL_CODEPOINT];
+                if (cp > 0 && Character.isValidCodePoint(cp)) {
+                    mLastGridText[i] = new String(Character.toChars(cp));
+                } else {
+                    mLastGridText[i] = " ";
+                }
+            }
+        }
+    }
+
+    public synchronized String getSelectedText(int x1, int y1, int x2, int y2) {
+        if (mLastGridText == null || mCols <= 0 || mRows <= 0) return "";
+        int r1 = Math.max(0, Math.min(y1, mRows - 1));
+        int r2 = Math.max(0, Math.min(y2, mRows - 1));
+        if (r1 > r2) {
+            int tmp = r1; r1 = r2; r2 = tmp;
+            tmp = x1; x1 = x2; x2 = tmp;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int r = r1; r <= r2; r++) {
+            int cStart = (r == r1) ? Math.max(0, x1) : 0;
+            int cEnd = (r == r2) ? Math.min(mCols - 1, x2) : (mCols - 1);
+            StringBuilder line = new StringBuilder();
+            for (int c = cStart; c <= cEnd; c++) {
+                String cell = mLastGridText[r * mCols + c];
+                if (cell != null) line.append(cell);
+            }
+            // Trim trailing spaces on each line.
+            int len = line.length();
+            while (len > 0 && line.charAt(len - 1) == ' ') len--;
+            sb.append(line, 0, len);
+            if (r < r2) sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    public synchronized String getWordAtLocation(int col, int row) {
+        if (mLastGridText == null || row < 0 || row >= mRows || col < 0 || col >= mCols) return "";
+        int c1 = col;
+        int c2 = col;
+        while (c1 > 0 && !isWhitespaceCell(mLastGridText[row * mCols + c1 - 1])) c1--;
+        while (c2 < mCols - 1 && !isWhitespaceCell(mLastGridText[row * mCols + c2 + 1])) c2++;
+        StringBuilder sb = new StringBuilder();
+        for (int c = c1; c <= c2; c++) {
+            String cell = mLastGridText[row * mCols + c];
+            if (cell != null && !isWhitespaceCell(cell)) sb.append(cell);
+        }
+        return sb.toString();
+    }
+
+    private static boolean isWhitespaceCell(String s) {
+        return s == null || s.isEmpty() || " ".equals(s);
+    }
+
+    public int getCols() {
+        return mCols;
+    }
+
+    public int getRows() {
+        return mRows;
+    }
+
+    public String getTitle() {
+        return mTitle;
+    }
+
+    public String getPwd() {
+        return mPwd;
+    }
+
+    // --- GhosttyNative.Callback ---
+
+    @Override
+    public void onWritePty(byte[] data) {
+        if (mListener != null) mListener.onWritePty(data);
+    }
+
+    @Override
+    public void onTitleChanged(String title) {
+        mTitle = title;
+        if (mListener != null) mListener.onTitleChanged(title);
+    }
+
+    @Override
+    public void onBell() {
+        if (mListener != null) mListener.onBell();
+    }
+
+    @Override
+    public void onClipboardWrite(int location, String mime, byte[] data) {
+        if (mListener != null) mListener.onClipboardWrite(location, mime, data);
+    }
+
+    @Override
+    public void onPwdChanged(String pwd) {
+        mPwd = pwd;
+        if (mListener != null) mListener.onPwdChanged(pwd);
+    }
+}
