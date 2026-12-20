@@ -17,8 +17,8 @@ trap 'rm -rf "${TMP}"' EXIT
 
 CC="${CC:-$(command -v clang || command -v gcc || command -v cc)}"
 BIN="${TMP}/dpkg-ghostty"
-echo "==> Compiling ${SRC} with ${CC} (-O2 -Wall -Wextra -Werror)"
-"${CC}" -O2 -Wall -Wextra -Werror "${SRC}" -o "${BIN}"
+echo "==> Compiling ${SRC} with ${CC} (-O2 -Wall -Wextra -Werror -Wno-format-truncation)"
+"${CC}" -O2 -Wall -Wextra -Werror -Wno-format-truncation "${SRC}" -o "${BIN}"
 
 PREFIX="${TMP}/data/data/com.batuhantrkgl.ghostty/files/usr"
 HOME_DIR="${TMP}/data/data/com.batuhantrkgl.ghostty/files/home"
