@@ -62,6 +62,25 @@ index 33c88d1..6a608d7 100644
          }
  
          debug {
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index 7365abb..ee40599 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -10,3 +10,14 @@
+ -dontobfuscate
+ #-renamesourcefileattribute SourceFile
+ #-keepattributes SourceFile,LineNumberTable
++
++# Keep Ghostty JNI bridge and native-to-Java callbacks invoked via GetMethodID
++-keep class com.termux.terminal.GhosttyNative { *; }
++-keep interface com.termux.terminal.GhosttyNative$Callback { *; }
++-keepclassmembers class * implements com.termux.terminal.GhosttyNative$Callback {
++    public void onWritePty(byte[]);
++    public void onTitleChanged(java.lang.String);
++    public void onBell();
++    public void onClipboardWrite(int, java.lang.String, byte[]);
++    public void onPwdChanged(java.lang.String);
++}
 diff --git a/app/src/main/java/com/termux/app/RunCommandService.java b/app/src/main/java/com/termux/app/RunCommandService.java
 index 4f19afe..3170a1a 100644
 --- a/app/src/main/java/com/termux/app/RunCommandService.java
@@ -179,7 +198,7 @@ index 0c9f741..9a81576 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..328ec94 100644
+index b141499..f36db44 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -214,7 +233,7 @@ index b141499..328ec94 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,21 @@ final class TermuxInstaller {
+@@ -107,6 +116,30 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -226,7 +245,16 @@ index b141499..328ec94 100644
 +                        TermuxConstants.TERMUX_TMP_PREFIX_DIR.mkdirs();
 +                    }
 +                    File aptConf = new File(TERMUX_PREFIX_DIR_PATH, "etc/apt/apt.conf");
-+                    if (!aptConf.isFile()) {
++                    boolean needsCloneRepair = !aptConf.isFile();
++                    if (!needsCloneRepair) {
++                        try {
++                            String existing = new String(java.nio.file.Files.readAllBytes(aptConf.toPath()), StandardCharsets.UTF_8);
++                            needsCloneRepair = !existing.contains("Dir::Bin::apt-key") || !existing.contains("Acquire::https::CaInfo");
++                        } catch (Exception ignored) {
++                            needsCloneRepair = true;
++                        }
++                    }
++                    if (needsCloneRepair) {
 +                        LogSink loggerSink = line -> Logger.logInfo(LOG_TAG, line);
 +                        generateCloneAptConfig(loggerSink);
 +                        patchClonePrefixReferences(loggerSink);
@@ -236,7 +264,7 @@ index b141499..328ec94 100644
                  whenDone.run();
                  return;
              }
-@@ -114,129 +138,228 @@ final class TermuxInstaller {
+@@ -114,129 +147,239 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -503,7 +531,15 @@ index b141499..328ec94 100644
 +                "Dir::Etc \"" + prefix + "/etc/apt\";\n" +
 +                "Dir::Log \"" + prefix + "/var/log/apt\";\n" +
 +                "Dir::Bin::dpkg \"" + prefix + "/bin/dpkg\";\n" +
++                "Dir::Bin::apt-key \"" + prefix + "/bin/apt-key\";\n" +
 +                "Dir::Bin::methods \"" + prefix + "/lib/apt/methods\";\n" +
++                "Dir::Bin::gzip \"" + prefix + "/bin/gzip\";\n" +
++                "Dir::Bin::bzip2 \"" + prefix + "/bin/bzip2\";\n" +
++                "Dir::Bin::xz \"" + prefix + "/bin/xz\";\n" +
++                "Dir::Bin::lz4 \"" + prefix + "/bin/lz4\";\n" +
++                "Dir::Bin::zstd \"" + prefix + "/bin/zstd\";\n" +
++                "Dir::Bin::lzma \"" + prefix + "/bin/lzma\";\n" +
++                "Acquire::https::CaInfo \"" + prefix + "/etc/tls/cert.pem\";\n" +
 +                "DPkg::Options { \"--root=" + prefix + "\"; \"--admindir=" + prefix + "/var/lib/dpkg\"; \"--force-architecture\"; };\n";
 +            try (FileOutputStream out = new FileOutputStream(aptConf)) {
 +                out.write(content.getBytes(StandardCharsets.UTF_8));
@@ -522,7 +558,10 @@ index b141499..328ec94 100644
 +
 +        List<File> targets = new ArrayList<>();
 +        targets.add(new File(TERMUX_PREFIX_DIR_PATH, "bin/pkg"));
++        targets.add(new File(TERMUX_PREFIX_DIR_PATH, "bin/apt-key"));
++        targets.add(new File(TERMUX_PREFIX_DIR_PATH, "bin/termux-change-repo"));
 +        targets.add(new File(TERMUX_PREFIX_DIR_PATH, "etc/apt/sources.list"));
++        targets.add(new File(TERMUX_PREFIX_DIR_PATH, "etc/tls/openssl.cnf"));
 +        targets.add(new File(TERMUX_PREFIX_DIR_PATH, "etc/profile"));
 +        targets.add(new File(TERMUX_PREFIX_DIR_PATH, "etc/bash.bashrc"));
 +
@@ -6824,10 +6863,10 @@ index dd935f3..1fee7fe 100644
      /** Defines the key for extra keys style */
      public static final String KEY_EXTRA_KEYS_STYLE =  "extra-keys-style"; // Default: "extra-keys-style"
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-index acabc47..1a5175b 100644
+index acabc47..c1163a8 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-@@ -86,9 +86,20 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
+@@ -86,9 +86,24 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
                  environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/applets");
                  environment.put(ENV_LD_LIBRARY_PATH, TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
              } else {
@@ -6838,6 +6877,10 @@ index acabc47..1a5175b 100644
 +                    // Cloned package IDs cannot rely on hardcoded /data/data/com.termux DT_RUNPATH or TERMINFO.
 +                    environment.put(ENV_LD_LIBRARY_PATH, TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
 +                    environment.put("APT_CONFIG", TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/apt/apt.conf");
++                    String certFile = TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/tls/cert.pem";
++                    environment.put("SSL_CERT_FILE", certFile);
++                    environment.put("CURL_CA_BUNDLE", certFile);
++                    environment.put("OPENSSL_CONF", TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/tls/openssl.cnf");
 +                    String terminfoDir = TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/share/terminfo";
 +                    environment.put("TERMINFO", terminfoDir);
 +                    environment.put("TERMINFO_DIRS", terminfoDir);
