@@ -1,0 +1,74 @@
+# Distribution & Release Checklist
+
+This guide covers every distribution channel for **Ghostty for Android (`ghostty-termux`)**: GitHub Releases, Obtainium, IzzyOnDroid, and official F-Droid.
+
+## 1. Release Keystore Setup (Required for IzzyOnDroid & F-Droid)
+
+`app/build.gradle` automatically uses a release keystore when these environment variables are present:
+
+| Variable | Buildkite Secret Name | Purpose |
+|---|---|---|
+| `SIGNING_KEYSTORE_PATH` | `GHOSTTY_SIGNING_KEYSTORE_B64` (base64-decoded by `.buildkite/pipeline.yml`) | Path to `.jks` keystore |
+| `SIGNING_STORE_PASSWORD` | `GHOSTTY_SIGNING_STORE_PASSWORD` | Keystore password |
+| `SIGNING_KEY_ALIAS` | `GHOSTTY_SIGNING_KEY_ALIAS` | Key alias |
+| `SIGNING_KEY_PASSWORD` | `GHOSTTY_SIGNING_KEY_PASSWORD` | Key password |
+
+Generate a dedicated keystore on a machine with JDK installed (never commit `.jks` files or passwords):
+
+```sh
+keytool -genkeypair -v \
+  -keystore ghostty-release.jks \
+  -keyalg RSA -keysize 4096 -validity 10000 \
+  -alias ghostty
+
+base64 -w0 ghostty-release.jks | bk secret create --no-input \
+  --cluster-uuid=acc4efdc-553f-48c7-aa2b-f6fed1c8db35 \
+  --key=GHOSTTY_SIGNING_KEYSTORE_B64 \
+  --value-file -
+```
+
+Repeat `bk secret create` for `GHOSTTY_SIGNING_STORE_PASSWORD`, `GHOSTTY_SIGNING_KEY_ALIAS`, and `GHOSTTY_SIGNING_KEY_PASSWORD`.
+
+Then trigger a signed release build on Buildkite with:
+- `RELEASE_BUILD=1`
+- `RELEASE_TAG=v0.2.0`
+- `TERMUX_PACKAGE_NAME=com.batuhantrkgl.ghostty` (optional, for side-by-side install with stock Termux)
+
+## 2. Obtainium (Live Now)
+
+Users can subscribe directly with one tap:
+
+```text
+https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/batuhantrkgl/ghostty-termux-patches
+```
+
+Obtainium picks up APKs directly from GitHub Releases and notifies users on new `v*` tags.
+
+## 3. IzzyOnDroid Submission Checklist
+
+IzzyOnDroid is the fastest F-Droid–compatible repository. Requirements:
+
+- [ ] Signed release APKs (no debug keystore) attached to GitHub Releases
+- [ ] Unique `applicationId` (e.g. `com.batuhantrkgl.ghostty`) so it does not collide with `com.termux`
+- [ ] Fastlane metadata present (`fastlane/metadata/android/en-US/` — staged in this repo under `fastlane/metadata/android/en-US/` for Ghostty)
+- [ ] At least 2 phone screenshots in `fastlane/metadata/android/en-US/images/phoneScreenshots/`
+- [ ] Open a submission request at `https://gitlab.com/IzzyOnDroid/repo/-/issues` with the GitHub release URL and package name
+
+## 4. Official F-Droid Submission Checklist
+
+F-Droid builds everything from source on its own infrastructure:
+
+- [ ] Dedicated full-source repo (or reproducible patch application inside `fdroiddata` recipe)
+- [ ] Unique `applicationId` (`com.batuhantrkgl.ghostty`)
+- [ ] Build `libghostty-vt.a` from pinned Ghostty source commit using Zig + NDK during F-Droid's build (no prebuilt `.a` blobs)
+- [ ] Remove `testkey_untrusted.jks` from release signing path (already handled by `app/build.gradle`)
+- [ ] Add `metadata/com.batuhantrkgl.ghostty.yml` PR to `https://gitlab.com/fdroid/fdroiddata`
+- [ ] Enable **Build tags** in Buildkite pipeline settings and replace `GITHUB_TOKEN` with a long-lived fine-grained PAT (`contents: write`)
+
+## 5. Fastlane Metadata Files
+
+Staged under `fastlane/metadata/android/en-US/`:
+- `title.txt` — App name (`Ghostty for Android`)
+- `short_description.txt` — ≤ 80 chars
+- `full_description.txt` — Store description for IzzyOnDroid / F-Droid
+- `changelogs/default.txt` — Latest release notes

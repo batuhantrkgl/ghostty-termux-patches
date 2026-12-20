@@ -1,0 +1,15 @@
+Ghostty for Android embeds the native libghostty-vt terminal engine (Zig + Android NDK via JNI) inside Termux's PTY and package environment, paired with a theme-adaptive Android UI.
+
+Features:
+- Native libghostty-vt engine with 24-bit truecolor, overline (SGR 53), wide/grapheme cells, and Kitty keyboard protocol
+- Kitty graphics protocol for inline RGBA8888 images (64 MiB cap, local file reads disabled)
+- Zero-alloc run-batched rendering with 16 ms (~60 Hz) frame pacing
+- Live ~/.config/ghostty/config parser with 8 bundled themes (TokyoNight, Catppuccin Mocha/Latte, Dracula, Gruvbox Dark, Nord, OneHalfDark, Solarized Dark)
+- Fuzzy Command Palette (Ctrl+Alt+O) and saved SSH/quick-command profiles
+- In-terminal Find (Ctrl+Alt+F) with match navigation and line copy
+- Flat borderless Extra Keys bar that adapts live to dark and light themes
+- Gesture-friendly Sessions bottom sheet (no left-edge back-gesture conflict)
+- Dual-channel notifications with InboxStyle, Wake Lock / New Session / Exit actions, and throttled bell alerts
+- Clickable URLs, OSC 8 hyperlinks, OSC 52 clipboard, OSC 0 titles, OSC 7 cwd
+
+Note: Unofficial community project combining Ghostty's libghostty-vt with termux-app under GPL-3.0.

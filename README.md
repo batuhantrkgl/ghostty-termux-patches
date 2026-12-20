@@ -10,6 +10,7 @@
 [![Android API](https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84.svg?logo=android&logoColor=white)](https://developer.android.com)
 [![ABIs](https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20x86__64-7AA2F7.svg)](#downloads--releases)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00.svg?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/batuhantrkgl)
+[![Obtainium](https://img.shields.io/badge/Get%20it%20on-Obtainium-8E44AD.svg?logo=android&logoColor=white)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/batuhantrkgl/ghostty-termux-patches)
 
 </div>
 
@@ -74,10 +75,20 @@ Measured live via `dumpsys gfxinfo`, `dumpsys meminfo`, and `top` on Android (AR
 
 ## Downloads & Releases
 
-Tagged releases (`v*`) are built automatically by **Buildkite** inside `ghcr.io/cirruslabs/android-sdk:35` and published to [GitHub Releases](https://github.com/batuhantrkgl/ghostty-termux-patches/releases) with:
-- `termux-app_apt-android-7-debug_arm64-v8a.apk` (recommended for modern phones)
-- `termux-app_apt-android-7-debug_x86_64.apk` (emulators / x86_64 devices)
-- `SHA256SUMS.txt`
+| Channel | Status | Notes |
+|---|---|---|
+| **GitHub Releases** | ✅ Live | [`v0.1.0`](https://github.com/batuhantrkgl/ghostty-termux-patches/releases/latest) — `arm64-v8a` & `x86_64` APKs + `SHA256SUMS.txt` |
+| **Obtainium** | ✅ Live | [1-tap add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/batuhantrkgl/ghostty-termux-patches) for automatic release updates |
+| **IzzyOnDroid** | Planned | Waiting on signed release keystore & side-by-side `applicationId` ([checklist](DISTRIBUTION.md)) |
+| **F-Droid** | Planned | Requires from-source `libghostty-vt` build & unique `applicationId` ([checklist](DISTRIBUTION.md)) |
+
+Tagged releases (`v*`) are built by **Buildkite** inside `ghcr.io/cirruslabs/android-sdk:35` and published to [GitHub Releases](https://github.com/batuhantrkgl/ghostty-termux-patches/releases).
+
+> **Note for v0.1.0:** Current APKs are debug-signed with package ID `com.termux`. Back up your data and uninstall stock Termux first if installed. Side-by-side builds (`com.batuhantrkgl.ghostty`) are supported via `-PtermuxPackageName=com.batuhantrkgl.ghostty` — see [DISTRIBUTION.md](DISTRIBUTION.md).
+
+## Screenshots
+
+> Add captures to `docs/screenshots/` (`terminal.png`, `command-palette.png`, `sessions-sheet.png`, `kitty-graphics.png`) to showcase Kitty graphics, TokyoNight sheets, and the flat borderless Extra Keys bar.
 
 ## Restore & Build From Source
 
@@ -102,6 +113,7 @@ cp -a ../ghostty-termux-patches/untracked/. .
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — module map, JNI snapshot contract, clone compatibility, and benchmarks
 - [DESIGN.md](DESIGN.md) — visual identity, config keys, themes, BottomSheets, Extra Keys, and notifications
+- [DISTRIBUTION.md](DISTRIBUTION.md) — release signing, Obtainium, IzzyOnDroid, and F-Droid submission checklists
 - [AGENTS.md](AGENTS.md) — repository layout and workflow guide for AI coding agents
 - [RULES.md](RULES.md) — JNI ABI sync, thread-safety, and upstream diff hygiene rules
 

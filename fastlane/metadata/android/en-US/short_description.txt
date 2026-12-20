@@ -1,0 +1,1 @@
+Termux terminal powered by libghostty-vt with Kitty graphics and themes

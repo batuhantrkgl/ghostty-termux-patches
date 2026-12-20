@@ -15,11 +15,37 @@ steps:
         cp -a untracked/. build-src/
 
         echo "--- :android: Running unit tests & building APKs in Docker"
+        DOCKER_SIGN_ARGS=()
+        TEMP_KEYSTORE=""
+        cleanup_keystore() {
+          if [[ -n "$${TEMP_KEYSTORE}" && -f "$${TEMP_KEYSTORE}" ]]; then
+            rm -f "$${TEMP_KEYSTORE}"
+          fi
+        }
+        trap cleanup_keystore EXIT
+
+        if [[ "$${RELEASE_BUILD:-0}" == "1" ]]; then
+          GHOSTTY_KS_B64="$$(buildkite-agent secret get GHOSTTY_SIGNING_KEYSTORE_B64 2>/dev/null || true)"
+          if [[ -n "$${GHOSTTY_KS_B64}" ]]; then
+            TEMP_KEYSTORE="$$PWD/.ghostty-release.jks"
+            printf '%s' "$${GHOSTTY_KS_B64}" | base64 -d > "$${TEMP_KEYSTORE}"
+            DOCKER_SIGN_ARGS+=(
+              -e SIGNING_KEYSTORE_PATH="/workspace/.ghostty-release.jks"
+              -e SIGNING_STORE_PASSWORD="$$(buildkite-agent secret get GHOSTTY_SIGNING_STORE_PASSWORD)"
+              -e SIGNING_KEY_ALIAS="$$(buildkite-agent secret get GHOSTTY_SIGNING_KEY_ALIAS)"
+              -e SIGNING_KEY_PASSWORD="$$(buildkite-agent secret get GHOSTTY_SIGNING_KEY_PASSWORD)"
+            )
+          else
+            echo "Warning: GHOSTTY_SIGNING_KEYSTORE_B64 not set; release APKs will be unsigned."
+          fi
+        fi
+
         docker run --rm \
           -v "$$PWD:/workspace" \
           -w /workspace/build-src \
           -e TERMUX_PACKAGE_NAME="$${TERMUX_PACKAGE_NAME:-com.termux}" \
           -e RELEASE_BUILD="$${RELEASE_BUILD:-0}" \
+          "$${DOCKER_SIGN_ARGS[@]}" \
           ghcr.io/cirruslabs/android-sdk:35 \
           bash /workspace/tools/ci_build.sh
 
