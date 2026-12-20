@@ -420,6 +420,31 @@ index b141499..328ec94 100644
      }
  
      public static void showBootstrapErrorDialog(Activity activity, Runnable whenDone, String message) {
+diff --git a/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java b/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java
+index 61935d9..04c22a4 100644
+--- a/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java
++++ b/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java
+@@ -290,9 +290,18 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
+     public static class WindowInsetsListener implements View.OnApplyWindowInsetsListener {
+         @Override
+         public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+-            mStatusBarHeight =  WindowInsetsCompat.toWindowInsetsCompat(insets).getInsets(WindowInsetsCompat.Type.statusBars()).top;
++            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
++            int statusBarTop = compat.getInsets(WindowInsetsCompat.Type.statusBars()).top;
++            int cutoutTop = compat.getInsets(WindowInsetsCompat.Type.displayCutout()).top;
++            int topInset = Math.max(statusBarTop, cutoutTop);
++            mStatusBarHeight = statusBarTop;
+             // Let view window handle insets however it wants
+-            return v.onApplyWindowInsets(insets);
++            WindowInsets result = v.onApplyWindowInsets(insets);
++            // Guard against Android 15/16 edge-to-edge or translucent status bar leaving top padding at 0
++            if (v.getPaddingTop() < topInset) {
++                v.setPadding(v.getPaddingLeft(), topInset, v.getPaddingRight(), v.getPaddingBottom());
++            }
++            return result;
+         }
+     }
+ 
 diff --git a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
 index bd78914..00e548b 100644
 --- a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java

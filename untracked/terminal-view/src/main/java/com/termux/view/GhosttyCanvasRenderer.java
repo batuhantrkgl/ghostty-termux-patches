@@ -175,7 +175,7 @@ public final class GhosttyCanvasRenderer implements ITerminalRenderer {
         for (int row = 0; row < rows; row++) {
             float rowTop = mPaddingY + row * mFontLineSpacing;
             float rowBottom = rowTop + mFontLineSpacing;
-            float baseline = rowTop + mFontLineSpacingAndAscent;
+            float baseline = rowBottom - mFontLineSpacingAndAscent;
 
             int selx1 = -1;
             int selx2 = -1;
