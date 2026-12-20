@@ -36,18 +36,29 @@ index 33c88d1..e98353f 100644
          }
      }
 diff --git a/app/src/main/java/com/termux/app/TermuxActivity.java b/app/src/main/java/com/termux/app/TermuxActivity.java
-index 0c9f741..f00d39d 100644
+index 0c9f741..ac9be5e 100644
 --- a/app/src/main/java/com/termux/app/TermuxActivity.java
 +++ b/app/src/main/java/com/termux/app/TermuxActivity.java
-@@ -28,6 +28,7 @@ import android.widget.Toast;
+@@ -28,6 +28,8 @@ import android.widget.Toast;
  
  import com.termux.R;
  import com.termux.app.api.file.FileReceiverActivity;
++import com.termux.app.ghostty.GhosttySessionsBottomSheetDialog;
 +import com.termux.app.ghostty.GhosttySettingsBottomSheetDialog;
  import com.termux.app.terminal.TermuxActivityRootView;
  import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
  import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
-@@ -566,7 +567,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -251,6 +253,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+ 
+         setToggleKeyboardView();
+ 
++        // Lock legacy left-edge drawer swipe so Android's system back gesture works cleanly.
++        getDrawer().setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
++
+         registerForContextMenu(mTerminalView);
+ 
+         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
+@@ -566,7 +571,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      private void setSettingsButtonView() {
          ImageButton settingsButton = findViewById(R.id.settings_button);
          settingsButton.setOnClickListener(v -> {
@@ -64,6 +75,20 @@ index 0c9f741..f00d39d 100644
          });
      }
  
+@@ -837,6 +851,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+         return (DrawerLayout) findViewById(R.id.drawer_layout);
+     }
+ 
++    public void showSessionsSheet() {
++        if (mTermuxTerminalSessionActivityClient == null) return;
++        getDrawer().closeDrawers();
++        new GhosttySessionsBottomSheetDialog(
++            this, mTermuxTerminalSessionActivityClient, mTermuxTerminalViewClient).show();
++    }
++
+ 
+     public ViewPager getTerminalToolbarViewPager() {
+         return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
 index b141499..328ec94 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
@@ -733,7 +758,7 @@ index e943bb3..2a426b8 100644
 +
  }
 diff --git a/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java b/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
-index 700c5e5..9e4263a 100644
+index 700c5e5..378f67f 100644
 --- a/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
 +++ b/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
 @@ -40,6 +40,7 @@ import com.termux.shared.termux.TermuxUtils;
@@ -756,6 +781,43 @@ index 700c5e5..9e4263a 100644
              LinkedHashSet<CharSequence> urlSet = TermuxUrlUtils.extractUrls(wordAtTap);
  
              if (!urlSet.isEmpty()) {
+@@ -230,8 +234,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
+ 
+     @Override
+     public void copyModeChanged(boolean copyMode) {
+-        // Disable drawer while copying.
+-        mActivity.getDrawer().setDrawerLockMode(copyMode ? DrawerLayout.LOCK_MODE_LOCKED_CLOSED : DrawerLayout.LOCK_MODE_UNLOCKED);
++        // Keep legacy left-edge drawer locked closed so system back gesture never conflicts.
++        mActivity.getDrawer().setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+     }
+ 
+ 
+@@ -254,7 +258,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
+             } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP || unicodeChar == 'p' /* previous */) {
+                 mTermuxTerminalSessionActivityClient.switchToSession(false);
+             } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+-                mActivity.getDrawer().openDrawer(Gravity.LEFT);
++                mActivity.showSessionsSheet();
+             } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                 mActivity.getDrawer().closeDrawers();
+             } else if (unicodeChar == 'k'/* keyboard */) {
+diff --git a/app/src/main/java/com/termux/app/terminal/io/TermuxTerminalExtraKeys.java b/app/src/main/java/com/termux/app/terminal/io/TermuxTerminalExtraKeys.java
+index a38e8cb..03aa157 100644
+--- a/app/src/main/java/com/termux/app/terminal/io/TermuxTerminalExtraKeys.java
++++ b/app/src/main/java/com/termux/app/terminal/io/TermuxTerminalExtraKeys.java
+@@ -88,11 +88,7 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
+             if(mTermuxTerminalViewClient != null)
+                 mTermuxTerminalViewClient.onToggleSoftKeyboardRequest();
+         } else if ("DRAWER".equals(key)) {
+-            DrawerLayout drawerLayout = mTermuxTerminalViewClient.getActivity().getDrawer();
+-            if (drawerLayout.isDrawerOpen(Gravity.LEFT))
+-                drawerLayout.closeDrawer(Gravity.LEFT);
+-            else
+-                drawerLayout.openDrawer(Gravity.LEFT);
++            mTermuxTerminalViewClient.getActivity().showSessionsSheet();
+         } else if ("PASTE".equals(key)) {
+             if(mTermuxTerminalSessionActivityClient != null)
+                 mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);
 diff --git a/app/src/main/res/layout/activity_termux.xml b/app/src/main/res/layout/activity_termux.xml
 index 831ea7c..8468446 100644
 --- a/app/src/main/res/layout/activity_termux.xml
@@ -6452,6 +6514,19 @@ index 606dcc4..f18efbf 100644
      }
  
  }
+diff --git a/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java b/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java
+index dd935f3..1fee7fe 100644
+--- a/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java
++++ b/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java
+@@ -326,7 +326,7 @@ public final class TermuxPropertyConstants {
+     /** Defines the key for extra keys */
+     public static final String KEY_EXTRA_KEYS =  "extra-keys"; // Default: "extra-keys"
+     //public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[[ESC, TAB, CTRL, ALT, {key: '-', popup: '|'}, DOWN, UP]]"; // Single row
+-    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP'], ['TAB','CTRL','ALT','LEFT','DOWN','RIGHT','PGDN']]"; // Double row
++    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP',{key: 'DRAWER', display: '≡'}], ['TAB','CTRL','ALT','LEFT','DOWN','RIGHT','PGDN','KEYBOARD']]"; // Double row
+ 
+     /** Defines the key for extra keys style */
+     public static final String KEY_EXTRA_KEYS_STYLE =  "extra-keys-style"; // Default: "extra-keys-style"
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 index acabc47..1a5175b 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
