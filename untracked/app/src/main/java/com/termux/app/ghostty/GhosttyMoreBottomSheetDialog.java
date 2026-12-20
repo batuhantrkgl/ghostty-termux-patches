@@ -95,6 +95,8 @@ public final class GhosttyMoreBottomSheetDialog {
 
         // Section 2: Terminal
         addSectionHeader("TERMINAL", dp, true);
+        addActionRow(R.drawable.ic_tabler_terminal_2, "Command Palette", "Fuzzy search actions, themes, profiles", true, dp, () -> mActivity.showCommandPalette());
+        addActionRow(R.drawable.ic_tabler_check, "Find in Terminal", "Search visible output", true, dp, () -> mActivity.showFindBar());
         addActionRow(R.drawable.ic_tabler_terminal_2, "Reset Terminal", null, session != null, dp, () -> {
             if (session != null) mActivity.onResetTerminalSession(session);
         });

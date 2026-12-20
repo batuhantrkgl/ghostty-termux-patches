@@ -296,6 +296,50 @@ public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
             || ch == '?' || ch == ')' || ch == ']' || ch == '>' || ch == '"' || ch == '\'';
     }
 
+    public static final class SearchMatch {
+        public final int row;
+        public final int col;
+        public final int length;
+        public final String line;
+
+        public SearchMatch(int row, int col, int length, String line) {
+            this.row = row;
+            this.col = col;
+            this.length = length;
+            this.line = line;
+        }
+    }
+
+    public synchronized String getVisibleText() {
+        if (mLastGridText == null || mCols <= 0 || mRows <= 0) return "";
+        return getSelectedText(0, 0, mCols - 1, mRows - 1);
+    }
+
+    public synchronized java.util.List<SearchMatch> findInVisibleGrid(String query) {
+        return findMatches(getVisibleText(), query);
+    }
+
+    public static java.util.List<SearchMatch> findMatches(String text, String query) {
+        java.util.List<SearchMatch> matches = new java.util.ArrayList<>();
+        if (text == null || text.isEmpty() || query == null || query.isEmpty()) return matches;
+
+        String lowerQuery = query.toLowerCase(java.util.Locale.ROOT);
+        int qLen = lowerQuery.length();
+        String[] lines = text.split("\n", -1);
+        for (int row = 0; row < lines.length; row++) {
+            String line = lines[row];
+            String lowerLine = line.toLowerCase(java.util.Locale.ROOT);
+            int idx = 0;
+            while (idx <= lowerLine.length() - qLen) {
+                int found = lowerLine.indexOf(lowerQuery, idx);
+                if (found < 0) break;
+                matches.add(new SearchMatch(row, found, qLen, line));
+                idx = found + Math.max(1, qLen);
+            }
+        }
+        return matches;
+    }
+
     private static boolean isWhitespaceCell(String s) {
         return s == null || s.isEmpty() || " ".equals(s);
     }

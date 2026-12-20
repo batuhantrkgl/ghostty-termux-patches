@@ -3,6 +3,7 @@ package com.termux.app.ghostty;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewOutlineProvider;
@@ -13,17 +14,17 @@ import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
-import com.termux.R;
 
 /**
  * Shared styling & motion helper for all Ghostty {@link BottomSheetDialog} instances.
  * <p>
- * Eliminates the Material container background/corner mismatch behind {@code bg_bottom_sheet_dark},
- * matches the dialog navigation bar to the sheet surface, and applies a smooth slide + fade
- * entrance animation.
+ * Eliminates the Material container background/corner mismatch behind sheets, adapts
+ * surface & navigation bar colors to the active {@link GhosttyThemePalette}, and applies
+ * a smooth slide + fade entrance animation.
  */
 public final class GhosttySheetStyle {
 
@@ -32,20 +33,53 @@ public final class GhosttySheetStyle {
     private static final long ENTER_DURATION_MS = 240L;
     private static final float ENTER_TRANSLATION_DP = 56f;
 
+    private static volatile GhosttyThemePalette sActivePalette;
+
     private GhosttySheetStyle() {}
 
+    public static void setActivePalette(@Nullable GhosttyThemePalette palette) {
+        sActivePalette = palette;
+    }
+
+    @NonNull
+    public static GhosttyThemePalette getActivePalette() {
+        GhosttyThemePalette p = sActivePalette;
+        return (p != null) ? p : GhosttyThemePalette.fromConfig(null);
+    }
+
     public static void apply(@NonNull BottomSheetDialog dialog, @NonNull View contentView, boolean draggable) {
+        GhosttyThemePalette palette = getActivePalette();
+        int surfaceColor = palette.surface;
+
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.setDimAmount(0.55f);
             window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(SHEET_SURFACE_COLOR);
+            window.setNavigationBarColor(surfaceColor);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                View decor = window.getDecorView();
+                int flags = decor.getSystemUiVisibility();
+                if (palette.isLight) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                } else {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(flags);
+            }
         }
 
-        // Clip the content view cleanly to the exact same 24dp top corner radius.
+        // Apply a crisp rounded-top GradientDrawable matching the active Ghostty theme surface.
         final float radiusPx = TOP_CORNER_RADIUS_DP * contentView.getResources().getDisplayMetrics().density;
-        contentView.setBackgroundResource(R.drawable.bg_bottom_sheet_dark);
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(surfaceColor);
+        sheetBg.setCornerRadii(new float[]{
+            radiusPx, radiusPx,
+            radiusPx, radiusPx,
+            0f, 0f,
+            0f, 0f
+        });
+        contentView.setBackground(sheetBg);
         contentView.setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
@@ -56,8 +90,6 @@ public final class GhosttySheetStyle {
 
         stripContainerBackgrounds(dialog, draggable);
 
-        // Re-strip after dialog is laid out and animate the sheet container (not inner contentView)
-        // so contentView never slides away from its container corners.
         dialog.setOnShowListener(d -> {
             View sheet = stripContainerBackgrounds(dialog, draggable);
             View target = (sheet != null) ? sheet : contentView;

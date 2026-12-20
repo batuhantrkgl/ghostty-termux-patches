@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ghostty_palette_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <View
+        android:layout_width="36dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="14dp"
+        android:background="#3B4261" />
+
+    <EditText
+        android:id="@+id/ghostty_palette_input"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:hint="Search actions, themes, sessions, profiles…"
+        android:textColor="#F5F5F5"
+        android:textColorHint="#8B95A7"
+        android:textSize="14sp"
+        android:singleLine="true"
+        android:imeOptions="actionGo"
+        android:paddingHorizontal="14dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_pill_secondary" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxHeight="340dp">
+
+        <LinearLayout
+            android:id="@+id/ghostty_palette_results"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+</LinearLayout>

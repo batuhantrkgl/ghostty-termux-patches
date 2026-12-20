@@ -18,8 +18,12 @@ echo "==> Running unit tests (:terminal-emulator:testDebugUnitTest :app:testDebu
 chmod +x ./gradlew
 ./gradlew "${GRADLE_ARGS[@]}" :terminal-emulator:testDebugUnitTest :app:testDebugUnitTest
 
-echo "==> Building debug APKs (:app:assembleDebug)"
-./gradlew "${GRADLE_ARGS[@]}" :app:assembleDebug
-
-echo "==> Build outputs:"
-ls -lh app/build/outputs/apk/debug/*.apk
+if [[ "${RELEASE_BUILD:-0}" == "1" ]]; then
+  echo "==> Building release APKs (:app:assembleRelease)"
+  ./gradlew "${GRADLE_ARGS[@]}" :app:assembleRelease
+  ls -lh app/build/outputs/apk/release/*.apk
+else
+  echo "==> Building debug APKs (:app:assembleDebug)"
+  ./gradlew "${GRADLE_ARGS[@]}" :app:assembleDebug
+  ls -lh app/build/outputs/apk/debug/*.apk
+fi
