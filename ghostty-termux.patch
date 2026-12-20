@@ -198,7 +198,7 @@ index 0c9f741..9a81576 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..f36db44 100644
+index b141499..246ebf1 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -233,7 +233,7 @@ index b141499..f36db44 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,30 @@ final class TermuxInstaller {
+@@ -107,6 +116,32 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -260,11 +260,13 @@ index b141499..f36db44 100644
 +                        patchClonePrefixReferences(loggerSink);
 +                        TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                    }
++                    // Also repair any bootstrap symlinks still pointing to /data/data/com.termux/ (e.g. trusted.gpg.d/*.gpg).
++                    rewriteCloneSymlinksIfNeeded(new File(TERMUX_PREFIX_DIR_PATH), line -> Logger.logInfo(LOG_TAG, line));
 +                }
                  whenDone.run();
                  return;
              }
-@@ -114,129 +147,239 @@ final class TermuxInstaller {
+@@ -114,129 +149,284 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -459,7 +461,7 @@ index b141499..f36db44 100644
 +                    throw new RuntimeException("No SYMLINKS.txt encountered");
 +                sink.log("Creating " + symlinks.size() + " symlinks...");
 +                for (Pair<String, String> symlink : symlinks) {
-+                    Os.symlink(symlink.first, symlink.second);
++                    Os.symlink(rewriteCloneTargetPath(symlink.first), symlink.second);
 +                }
  
 -                    Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
@@ -555,6 +557,8 @@ index b141499..f36db44 100644
 +        String newPrefix = TERMUX_PREFIX_DIR_PATH;
 +        String oldHome = "/data/data/com.termux/files/home";
 +        String newHome = TermuxConstants.TERMUX_HOME_DIR_PATH;
++        String oldCache = "/data/data/com.termux/cache";
++        String newCache = TermuxConstants.TERMUX_INTERNAL_PRIVATE_APP_DATA_DIR_PATH + "/cache";
 +
 +        List<File> targets = new ArrayList<>();
 +        targets.add(new File(TERMUX_PREFIX_DIR_PATH, "bin/pkg"));
@@ -582,7 +586,10 @@ index b141499..f36db44 100644
 +            try {
 +                byte[] raw = java.nio.file.Files.readAllBytes(file.toPath());
 +                String text = new String(raw, StandardCharsets.UTF_8);
-+                String updated = text.replace(oldPrefix, newPrefix).replace(oldHome, newHome);
++                String updated = text
++                    .replace(oldPrefix, newPrefix)
++                    .replace(oldHome, newHome)
++                    .replace(oldCache, newCache);
 +                if (!updated.equals(text)) {
 +                    boolean wasExec = file.canExecute();
 +                    try (FileOutputStream out = new FileOutputStream(file)) {
@@ -599,6 +606,46 @@ index b141499..f36db44 100644
 +            }
 +        }
 +        sink.log("Patched " + patched + " config/script file(s) for " + TermuxConstants.TERMUX_PACKAGE_NAME);
++    }
++
++    private static String rewriteCloneTargetPath(@NonNull String target) {
++        if ("com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME) || !target.startsWith("/data/data/com.termux/")) {
++            return target;
++        }
++        return target
++            .replace("/data/data/com.termux/files/usr", TERMUX_PREFIX_DIR_PATH)
++            .replace("/data/data/com.termux/files/home", TermuxConstants.TERMUX_HOME_DIR_PATH)
++            .replace("/data/data/com.termux/cache", TermuxConstants.TERMUX_INTERNAL_PRIVATE_APP_DATA_DIR_PATH + "/cache");
++    }
++
++    private static void rewriteCloneSymlinksIfNeeded(@NonNull File root, @NonNull LogSink sink) {
++        if ("com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME) || !root.isDirectory()) return;
++        // Fast check on the directories known to contain absolute com.termux symlinks.
++        String[] subdirs = { "etc/apt/trusted.gpg.d", "share/pacman/keyrings", "bin" };
++        int fixed = 0;
++        for (String sub : subdirs) {
++            File dir = new File(root, sub);
++            File[] children = dir.listFiles();
++            if (children == null) continue;
++            for (File child : children) {
++                try {
++                    String path = child.getAbsolutePath();
++                    if (!java.nio.file.Files.isSymbolicLink(child.toPath())) continue;
++                    String target = Os.readlink(path);
++                    String updated = rewriteCloneTargetPath(target);
++                    if (!updated.equals(target)) {
++                        Os.remove(path);
++                        Os.symlink(updated, path);
++                        fixed++;
++                    }
++                } catch (Exception e) {
++                    sink.log("[WARN] Failed rewriting symlink " + child.getName() + ": " + e.getMessage());
++                }
++            }
++        }
++        if (fixed > 0) {
++            sink.log("Rewrote " + fixed + " symlink(s) for " + TermuxConstants.TERMUX_PACKAGE_NAME);
++        }
      }
  
      public static void showBootstrapErrorDialog(Activity activity, Runnable whenDone, String message) {
