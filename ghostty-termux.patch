@@ -673,10 +673,18 @@ index 61935d9..04c22a4 100644
      }
  
 diff --git a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
-index bd78914..ecd94ba 100644
+index bd78914..da17217 100644
 --- a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
 +++ b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
-@@ -24,9 +24,13 @@ import com.termux.app.TermuxActivity;
+@@ -8,6 +8,7 @@ import android.content.ClipboardManager;
+ import android.content.Context;
+ import android.content.pm.PackageManager;
+ import android.graphics.Typeface;
++import android.view.View;
+ import android.media.AudioAttributes;
+ import android.media.SoundPool;
+ import android.text.TextUtils;
+@@ -24,9 +25,13 @@ import com.termux.app.TermuxActivity;
  import com.termux.shared.termux.terminal.TermuxTerminalSessionClientBase;
  import com.termux.shared.termux.TermuxConstants;
  import com.termux.app.TermuxService;
@@ -690,7 +698,7 @@ index bd78914..ecd94ba 100644
  import com.termux.terminal.TerminalColors;
  import com.termux.terminal.TerminalSession;
  import com.termux.terminal.TerminalSessionClient;
-@@ -41,6 +45,7 @@ import java.util.Properties;
+@@ -41,6 +46,7 @@ import java.util.Properties;
  public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionClientBase {
  
      private final TermuxActivity mActivity;
@@ -698,7 +706,7 @@ index bd78914..ecd94ba 100644
  
      private static final int MAX_SESSIONS = 8;
  
-@@ -510,8 +515,68 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
+@@ -510,8 +516,68 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
              }
              updateBackgroundColor();
  
@@ -768,7 +776,7 @@ index bd78914..ecd94ba 100644
          } catch (Exception e) {
              Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForFontAndColors()", e);
          }
-@@ -519,10 +584,35 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
+@@ -519,10 +585,35 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
  
      public void updateBackgroundColor() {
          if (!mActivity.isVisible()) return;
