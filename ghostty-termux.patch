@@ -220,7 +220,7 @@ index 0c9f741..a02adab 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..5ee1e25 100644
+index b141499..9b70716 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -255,7 +255,7 @@ index b141499..5ee1e25 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,45 @@ final class TermuxInstaller {
+@@ -107,6 +116,46 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -269,6 +269,7 @@ index b141499..5ee1e25 100644
 +                    new File(TERMUX_PREFIX_DIR_PATH, "var/cache/apt/archives/partial").mkdirs();
 +                    new File(TERMUX_PREFIX_DIR_PATH, "var/lib/apt/lists/partial").mkdirs();
 +                    new File(TERMUX_PREFIX_DIR_PATH, "var/log/apt").mkdirs();
++                    ensurePrivateDir(new File(TERMUX_PREFIX_DIR_PATH, "var/run"));
 +                    File aptConf = new File(TERMUX_PREFIX_DIR_PATH, "etc/apt/apt.conf");
 +                    String dpkgGhostty = new File(activity.getApplicationInfo().nativeLibraryDir, "libdpkg-ghostty.so").getAbsolutePath();
 +                    String expectedDpkg = new File(dpkgGhostty).canExecute() ? dpkgGhostty : null;
@@ -301,7 +302,7 @@ index b141499..5ee1e25 100644
                  whenDone.run();
                  return;
              }
-@@ -114,129 +162,336 @@ final class TermuxInstaller {
+@@ -114,129 +163,346 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -496,11 +497,7 @@ index b141499..5ee1e25 100644
 +
 +                Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
 +                sink.log("Moving staging directory to " + TERMUX_PREFIX_DIR_PATH + "...");
- 
--                    if (symlinks.isEmpty())
--                        throw new RuntimeException("No SYMLINKS.txt encountered");
--                    for (Pair<String, String> symlink : symlinks) {
--                        Os.symlink(symlink.first, symlink.second);
++
 +                if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
 +                    throw new RuntimeException("Moving termux prefix staging to prefix directory failed");
 +                }
@@ -514,10 +511,15 @@ index b141499..5ee1e25 100644
 +                }
 +
 +                if (!"com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME)) {
++                    ensurePrivateDir(new File(TERMUX_PREFIX_DIR_PATH, "var/run"));
 +                    generateCloneAptConfig(activity, sink);
 +                    patchClonePrefixReferences(sink);
 +                }
-+
+ 
+-                    if (symlinks.isEmpty())
+-                        throw new RuntimeException("No SYMLINKS.txt encountered");
+-                    for (Pair<String, String> symlink : symlinks) {
+-                        Os.symlink(symlink.first, symlink.second);
 +                Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 +                sink.log("Writing shell environment...");
 +
@@ -554,11 +556,11 @@ index b141499..5ee1e25 100644
 +                    File binDpkgOrig = new File(prefix, "bin/dpkg.orig");
 +                    if (binDpkg.exists() && !java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) && !binDpkgOrig.exists()) {
 +                        binDpkg.renameTo(binDpkgOrig);
-+                    }
+                     }
 +                    if (!java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) || !dpkgGhostty.equals(Os.readlink(binDpkg.getAbsolutePath()))) {
 +                        binDpkg.delete();
 +                        Os.symlink(dpkgGhostty, binDpkg.getAbsolutePath());
-                     }
++                    }
 +                } catch (Exception e) {
 +                    sink.log("[WARN] Failed linking bin/dpkg to libdpkg-ghostty.so: " + e.getMessage());
 +                }
@@ -617,11 +619,11 @@ index b141499..5ee1e25 100644
 +                    boolean wasExec = file.canExecute();
 +                    try (FileOutputStream out = new FileOutputStream(file)) {
 +                        out.write(updated.getBytes(StandardCharsets.UTF_8));
-+                    }
+                     }
 +                    if (wasExec) {
 +                        //noinspection OctalInteger
 +                        Os.chmod(file.getAbsolutePath(), 0700);
-                     }
++                    }
 +                    patched++;
 +                }
 +            } catch (Exception e) {
@@ -632,6 +634,15 @@ index b141499..5ee1e25 100644
 +    }
  
 -                    Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
++    private static void ensurePrivateDir(@NonNull File dir) {
++        if (!dir.exists()) dir.mkdirs();
++        try {
++            //noinspection OctalInteger
++            Os.chmod(dir.getAbsolutePath(), 0700);
++        } catch (Exception ignored) {
++        }
++    }
++
 +    static String buildCloneAptConfig(@NonNull String prefix, @NonNull String dpkgBin) {
 +        return
 +            "Dir \"" + prefix + "\";\n" +
@@ -7115,7 +7126,7 @@ index dd935f3..1fee7fe 100644
      /** Defines the key for extra keys style */
      public static final String KEY_EXTRA_KEYS_STYLE =  "extra-keys-style"; // Default: "extra-keys-style"
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-index acabc47..0abd12f 100644
+index acabc47..3089b88 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 @@ -86,9 +86,13 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
@@ -7155,8 +7166,8 @@ index acabc47..0abd12f 100644
 +        // Editor & CLI runtime overrides (binaries embed /data/data/com.termux/files/usr)
 +        environment.put("VIMRUNTIME", prefix + "/share/nvim/runtime");
 +        environment.put("VIM", prefix + "/share/vim");
-+        environment.put("TMUX_TMPDIR", prefix + "/tmp");
-+        environment.put("XDG_RUNTIME_DIR", prefix + "/tmp");
++        environment.put("TMUX_TMPDIR", prefix + "/var/run");
++        environment.put("XDG_RUNTIME_DIR", prefix + "/var/run");
 +        environment.put("XDG_DATA_DIRS", prefix + "/share");
 +        environment.put("MANPATH", prefix + "/share/man");
 +        environment.put("PKG_CONFIG_PATH", prefix + "/lib/pkgconfig:" + prefix + "/share/pkgconfig");

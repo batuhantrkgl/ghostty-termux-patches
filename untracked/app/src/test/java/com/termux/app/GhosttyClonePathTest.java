@@ -115,8 +115,8 @@ public class GhosttyClonePathTest {
         assertEquals(PREFIX + "/share/terminfo", env.get("TERMINFO_DIRS"));
         assertEquals(PREFIX + "/share/nvim/runtime", env.get("VIMRUNTIME"));
         assertEquals(PREFIX + "/share/vim", env.get("VIM"));
-        assertEquals(PREFIX + "/tmp", env.get("TMUX_TMPDIR"));
-        assertEquals(PREFIX + "/tmp", env.get("XDG_RUNTIME_DIR"));
+        assertEquals(PREFIX + "/var/run", env.get("TMUX_TMPDIR"));
+        assertEquals(PREFIX + "/var/run", env.get("XDG_RUNTIME_DIR"));
         assertEquals(PREFIX + "/share", env.get("XDG_DATA_DIRS"));
         assertEquals(PREFIX + "/share/man", env.get("MANPATH"));
         assertEquals(PREFIX + "/libexec/git-core", env.get("GIT_EXEC_PATH"));
