@@ -5884,7 +5884,7 @@ index ff1ebae..628bdc3 100644
      }
  
 diff --git a/terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java b/terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java
-index 228fbb1..2e06922 100644
+index 228fbb1..566fa46 100644
 --- a/terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java
 +++ b/terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java
 @@ -37,6 +37,7 @@ public final class TerminalSession extends TerminalOutput {
@@ -5951,18 +5951,49 @@ index 228fbb1..2e06922 100644
  
          int[] processId = new int[1];
          mTerminalFileDescriptor = JNI.createSubprocess(mShellPath, mCwd, mArgs, mEnv, processId, rows, columns, cellWidthPixels, cellHeightPixels);
-@@ -230,6 +268,10 @@ public final class TerminalSession extends TerminalOutput {
+@@ -230,14 +268,49 @@ public final class TerminalSession extends TerminalOutput {
          return mEmulator;
      }
  
+-    /** Notify the {@link #mClient} that the screen has changed. */
 +    public GhosttyTerminalBackend getGhosttyBackend() {
 +        return mGhosttyBackend;
 +    }
 +
-     /** Notify the {@link #mClient} that the screen has changed. */
++    private static final long MIN_FRAME_INTERVAL_MS = 16L;
++    private boolean mScreenUpdateScheduled = false;
++    private long mLastScreenUpdateMs = 0L;
++    private final Runnable mDeferredScreenUpdate = new Runnable() {
++        @Override
++        public void run() {
++            mScreenUpdateScheduled = false;
++            mLastScreenUpdateMs = android.os.SystemClock.uptimeMillis();
++            mClient.onTextChanged(TerminalSession.this);
++        }
++    };
++
++    /** Notify the {@link #mClient} that the screen has changed (coalesced to ~60Hz for Ghostty). */
      protected void notifyScreenUpdate() {
-         mClient.onTextChanged(this);
-@@ -238,6 +280,9 @@ public final class TerminalSession extends TerminalOutput {
+-        mClient.onTextChanged(this);
++        if (mGhosttyBackend == null || !mGhosttyBackend.isValid()) {
++            mClient.onTextChanged(this);
++            return;
++        }
++        long now = android.os.SystemClock.uptimeMillis();
++        long elapsed = now - mLastScreenUpdateMs;
++        if (elapsed >= MIN_FRAME_INTERVAL_MS) {
++            if (mScreenUpdateScheduled) {
++                mMainThreadHandler.removeCallbacks(mDeferredScreenUpdate);
++                mScreenUpdateScheduled = false;
++            }
++            mLastScreenUpdateMs = now;
++            mClient.onTextChanged(this);
++        } else if (!mScreenUpdateScheduled) {
++            mScreenUpdateScheduled = true;
++            mMainThreadHandler.postDelayed(mDeferredScreenUpdate, MIN_FRAME_INTERVAL_MS - elapsed);
++        }
+     }
+ 
      /** Reset state for terminal emulator state. */
      public void reset() {
          mEmulator.reset();
@@ -5972,7 +6003,7 @@ index 228fbb1..2e06922 100644
          notifyScreenUpdate();
      }
  
-@@ -263,6 +308,9 @@ public final class TerminalSession extends TerminalOutput {
+@@ -263,6 +336,9 @@ public final class TerminalSession extends TerminalOutput {
          mTerminalToProcessIOQueue.close();
          mProcessToTerminalIOQueue.close();
          JNI.close(mTerminalFileDescriptor);
@@ -5982,7 +6013,7 @@ index 228fbb1..2e06922 100644
      }
  
      @Override
-@@ -321,6 +369,10 @@ public final class TerminalSession extends TerminalOutput {
+@@ -321,6 +397,10 @@ public final class TerminalSession extends TerminalOutput {
          } catch (IOException | SecurityException e) {
              Logger.logStackTraceWithMessage(mClient, LOG_TAG, "Error getting current directory", e);
          }
@@ -5993,7 +6024,7 @@ index 228fbb1..2e06922 100644
          return null;
      }
  
-@@ -356,13 +408,16 @@ public final class TerminalSession extends TerminalOutput {
+@@ -356,13 +436,16 @@ public final class TerminalSession extends TerminalOutput {
  
              int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
              if (bytesRead > 0) {
@@ -6012,7 +6043,7 @@ index 228fbb1..2e06922 100644
  
                  String exitDescription = "\r\n[Process completed";
                  if (exitCode > 0) {
-@@ -375,7 +430,12 @@ public final class TerminalSession extends TerminalOutput {
+@@ -375,7 +458,12 @@ public final class TerminalSession extends TerminalOutput {
                  exitDescription += " - press Enter]";
  
                  byte[] bytesToWrite = exitDescription.getBytes(StandardCharsets.UTF_8);
