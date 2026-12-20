@@ -123,8 +123,50 @@ static bool replace_prefix(const char *src, char *dst, size_t dst_sz) {
     return false;
 }
 
-/* Copy regular file, rewriting leading #!/data/data/com.termux/... shebang if present. */
+/* Write buffer replacing all occurrences of OLD_PREFIX / OLD_HOME / OLD_CACHE. */
+static bool write_text_relocated(int out, const char *data, size_t len) {
+    const char *olds[3] = { OLD_PREFIX, OLD_HOME, OLD_CACHE };
+    const char *news[3] = { g_prefix, g_home, g_cache };
+    size_t olen[3] = { strlen(OLD_PREFIX), strlen(OLD_HOME), strlen(OLD_CACHE) };
+    size_t nlen[3] = { strlen(g_prefix), strlen(g_home), strlen(g_cache) };
+
+    size_t i = 0;
+    size_t chunk_start = 0;
+    while (i < len) {
+        int matched = -1;
+        if (data[i] == '/') {
+            for (int k = 0; k < 3; k++) {
+                if (i + olen[k] <= len && memcmp(data + i, olds[k], olen[k]) == 0) {
+                    matched = k;
+                    break;
+                }
+            }
+        }
+        if (matched >= 0) {
+            if (i > chunk_start) {
+                if (write(out, data + chunk_start, i - chunk_start) != (ssize_t)(i - chunk_start))
+                    return false;
+            }
+            if (write(out, news[matched], nlen[matched]) != (ssize_t)nlen[matched])
+                return false;
+            i += olen[matched];
+            chunk_start = i;
+        } else {
+            i++;
+        }
+    }
+    if (len > chunk_start) {
+        if (write(out, data + chunk_start, len - chunk_start) != (ssize_t)(len - chunk_start))
+            return false;
+    }
+    return true;
+}
+
+/* Copy regular file, rewriting com.termux paths in text/script files (never binaries). */
 static bool copy_file_relocated(const char *src, const char *dst, mode_t mode) {
+    struct stat st;
+    if (stat(src, &st) != 0) return false;
+
     int in = open(src, O_RDONLY);
     if (in < 0) return false;
 
@@ -144,6 +186,7 @@ static bool copy_file_relocated(const char *src, const char *dst, mode_t mode) {
         return false;
     }
 
+    /* Probe first chunk to detect binary (ELF / NUL byte) vs text/script */
     char buf[16384];
     ssize_t first = read(in, buf, sizeof(buf));
     if (first < 0) {
@@ -153,40 +196,39 @@ static bool copy_file_relocated(const char *src, const char *dst, mode_t mode) {
         return false;
     }
 
-    if (first > 2 && buf[0] == '#' && buf[1] == '!') {
-        /* Find end of shebang line */
-        ssize_t eol = 2;
-        while (eol < first && buf[eol] != '\n') eol++;
-        if (eol < first && eol < 512) {
-            char line[520];
-            size_t linelen = (size_t)(eol - 2);
-            memcpy(line, buf + 2, linelen);
-            line[linelen] = '\0';
-            /* Trim leading spaces */
-            char *interp = line;
-            while (*interp == ' ' || *interp == '\t') interp++;
-            char *arg = interp;
-            while (*arg && *arg != ' ' && *arg != '\t') arg++;
-            char rest[520] = "";
-            if (*arg) {
-                snprintf(rest, sizeof(rest), "%s", arg);
-                *arg = '\0';
+    bool is_binary = false;
+    size_t probe = (size_t)first < 8192 ? (size_t)first : 8192;
+    if (probe >= 4 && memcmp(buf, "\x7f""ELF", 4) == 0) {
+        is_binary = true;
+    } else if (memchr(buf, '\0', probe) != NULL) {
+        is_binary = true;
+    }
+
+    /* For text/script files <= 2 MiB, rewrite all com.termux path references in body + shebang */
+    if (!is_binary && st.st_size > 0 && st.st_size <= 2 * 1024 * 1024) {
+        size_t fsz = (size_t)st.st_size;
+        char *all = malloc(fsz);
+        if (all) {
+            memcpy(all, buf, (size_t)first);
+            size_t total = (size_t)first;
+            ssize_t r = 0;
+            while (total < fsz && (r = read(in, all + total, fsz - total)) > 0) {
+                total += (size_t)r;
             }
-            char new_interp[PATH_MAX];
-            if (replace_prefix(interp, new_interp, sizeof(new_interp))) {
-                char new_hdr[PATH_MAX + 540];
-                int hn = snprintf(new_hdr, sizeof(new_hdr), "#!%s%s\n", new_interp, rest);
-                if (hn > 0 && write(out, new_hdr, (size_t)hn) == hn) {
-                    ssize_t rem = first - (eol + 1);
-                    if (rem > 0 && write(out, buf + eol + 1, (size_t)rem) != rem) {
-                        close(in); close(out); unlink(tmp); return false;
-                    }
-                    first = -1; /* Already wrote first chunk */
-                }
+            bool ok = (r >= 0) && write_text_relocated(out, all, total);
+            free(all);
+            close(in);
+            fchmod(out, mode & 07777);
+            close(out);
+            if (!ok || rename(tmp, dst) != 0) {
+                unlink(tmp);
+                return false;
             }
+            return true;
         }
     }
 
+    /* Binary file (or huge file / malloc fallback): stream untouched */
     if (first > 0) {
         if (write(out, buf, (size_t)first) != first) {
             close(in); close(out); unlink(tmp); return false;
