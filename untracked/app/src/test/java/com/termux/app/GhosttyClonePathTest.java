@@ -1,6 +1,10 @@
 package com.termux.app;
 
+import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment;
+
 import org.junit.Test;
+
+import java.util.HashMap;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -96,5 +100,25 @@ public class GhosttyClonePathTest {
             "/data/data/com.termux/files/usr/bin/zipinfo", PKG, PREFIX, HOME, CACHE);
         String twice = TermuxInstaller.rewriteCloneTargetPath(once, PKG, PREFIX, HOME, CACHE);
         assertEquals(once, twice);
+    }
+
+    @Test
+    public void applyCloneEnvironment_setsAllRuntimeOverrides() {
+        HashMap<String, String> env = new HashMap<>();
+        TermuxShellEnvironment.applyCloneEnvironment(env, PREFIX);
+        assertEquals(PREFIX + "/lib", env.get("LD_LIBRARY_PATH"));
+        assertEquals(PREFIX + "/etc/apt/apt.conf", env.get("APT_CONFIG"));
+        assertEquals(PREFIX + "/etc/tls/cert.pem", env.get("SSL_CERT_FILE"));
+        assertEquals(PREFIX + "/etc/tls/cert.pem", env.get("CURL_CA_BUNDLE"));
+        assertEquals(PREFIX + "/etc/tls/openssl.cnf", env.get("OPENSSL_CONF"));
+        assertEquals(PREFIX + "/share/terminfo", env.get("TERMINFO"));
+        assertEquals(PREFIX + "/share/terminfo", env.get("TERMINFO_DIRS"));
+        assertEquals(PREFIX + "/share/nvim/runtime", env.get("VIMRUNTIME"));
+        assertEquals(PREFIX + "/share/vim", env.get("VIM"));
+        assertEquals(PREFIX + "/share", env.get("XDG_DATA_DIRS"));
+        assertEquals(PREFIX + "/share/man", env.get("MANPATH"));
+        assertEquals(PREFIX + "/libexec/git-core", env.get("GIT_EXEC_PATH"));
+        assertEquals(PREFIX + "/share/git-core/templates", env.get("GIT_TEMPLATE_DIR"));
+        assertEquals(PREFIX + "/lib/pkgconfig:" + PREFIX + "/share/pkgconfig", env.get("PKG_CONFIG_PATH"));
     }
 }

@@ -7115,10 +7115,10 @@ index dd935f3..1fee7fe 100644
      /** Defines the key for extra keys style */
      public static final String KEY_EXTRA_KEYS_STYLE =  "extra-keys-style"; // Default: "extra-keys-style"
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-index acabc47..c1163a8 100644
+index acabc47..563858d 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-@@ -86,9 +86,24 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
+@@ -86,9 +86,13 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
                  environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/applets");
                  environment.put(ENV_LD_LIBRARY_PATH, TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
              } else {
@@ -7126,18 +7126,7 @@ index acabc47..c1163a8 100644
                  environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH);
 -                environment.remove(ENV_LD_LIBRARY_PATH);
 +                if (!"com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME)) {
-+                    // Cloned package IDs cannot rely on hardcoded /data/data/com.termux DT_RUNPATH or TERMINFO.
-+                    environment.put(ENV_LD_LIBRARY_PATH, TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
-+                    environment.put("APT_CONFIG", TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/apt/apt.conf");
-+                    String certFile = TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/tls/cert.pem";
-+                    environment.put("SSL_CERT_FILE", certFile);
-+                    environment.put("CURL_CA_BUNDLE", certFile);
-+                    environment.put("OPENSSL_CONF", TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/tls/openssl.cnf");
-+                    String terminfoDir = TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/share/terminfo";
-+                    environment.put("TERMINFO", terminfoDir);
-+                    environment.put("TERMINFO_DIRS", terminfoDir);
-+                    environment.put("PS1", "\\[\\e[0;32m\\]\\w\\[\\e[0m\\] \\[\\e[0;97m\\]\\$\\[\\e[0m\\] ");
-+                    environment.put("HISTCONTROL", "ignoreboth");
++                    applyCloneEnvironment(environment, TermuxConstants.TERMUX_PREFIX_DIR_PATH);
 +                } else {
 +                    // Termux binaries on Android 7+ rely on DT_RUNPATH, so LD_LIBRARY_PATH should be unset by default
 +                    environment.remove(ENV_LD_LIBRARY_PATH);
@@ -7145,6 +7134,39 @@ index acabc47..c1163a8 100644
              }
          }
  
+@@ -96,6 +100,32 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
+     }
+ 
+ 
++    /**
++     * Populates environment overrides required by cloned Termux package IDs whose prebuilt
++     * ELF binaries hardcode {@code /data/data/com.termux/files/usr} paths.
++     */
++    public static void applyCloneEnvironment(@NonNull HashMap<String, String> environment, @NonNull String prefix) {
++        environment.put(ENV_LD_LIBRARY_PATH, prefix + "/lib");
++        environment.put("APT_CONFIG", prefix + "/etc/apt/apt.conf");
++        String certFile = prefix + "/etc/tls/cert.pem";
++        environment.put("SSL_CERT_FILE", certFile);
++        environment.put("CURL_CA_BUNDLE", certFile);
++        environment.put("OPENSSL_CONF", prefix + "/etc/tls/openssl.cnf");
++        String terminfoDir = prefix + "/share/terminfo";
++        environment.put("TERMINFO", terminfoDir);
++        environment.put("TERMINFO_DIRS", terminfoDir);
++        // Editor & CLI runtime overrides (binaries embed /data/data/com.termux/files/usr)
++        environment.put("VIMRUNTIME", prefix + "/share/nvim/runtime");
++        environment.put("VIM", prefix + "/share/vim");
++        environment.put("XDG_DATA_DIRS", prefix + "/share");
++        environment.put("MANPATH", prefix + "/share/man");
++        environment.put("PKG_CONFIG_PATH", prefix + "/lib/pkgconfig:" + prefix + "/share/pkgconfig");
++        environment.put("GIT_EXEC_PATH", prefix + "/libexec/git-core");
++        environment.put("GIT_TEMPLATE_DIR", prefix + "/share/git-core/templates");
++        environment.put("PS1", "\\[\\e[0;32m\\]\\w\\[\\e[0m\\] \\[\\e[0;97m\\]\\$\\[\\e[0m\\] ");
++        environment.put("HISTCONTROL", "ignoreboth");
++    }
++
+     @NonNull
+     @Override
+     public String getDefaultWorkingDirectoryPath() {
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java
 index 7aa874d..b0075c8 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java
