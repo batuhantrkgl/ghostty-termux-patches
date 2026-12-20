@@ -1,0 +1,79 @@
+# Ghostty (ghostty-termux) Design Guide
+
+This document defines the visual, configuration, theming, and interaction design for the Android Ghostty client (`ghostty-termux`).
+
+## Visual Identity
+
+- **App Name**: `Ghostty` (`manifestPlaceholders.TERMUX_APP_NAME` and `app/src/main/res/values/strings.xml`).
+- **Launcher Icons**: Custom adaptive icons and mipmaps (`mdpi`–`xxxhdpi`, plus `drawable-nodpi/ic_launcher_foreground.png`).
+- **Default Palette & Typography**:
+  - `DEFAULT_BACKGROUND`: `#282C34`
+  - `DEFAULT_SURFACE_DARK`: `#21252B`
+  - `DEFAULT_FOREGROUND`: `#FFFFFF`
+  - `DEFAULT_CURSOR_COLOR`: `#FFFFFF`
+  - `DEFAULT_FONT_SIZE`: `13.0f`
+  - `DEFAULT_BACKGROUND_OPACITY`: `1.0f`
+  - `DEFAULT_SCROLLBACK_LIMIT`: `10000`
+  - Fallback typeface: `Typeface.MONOSPACE` (variants derived for normal, bold, italic, bold-italic).
+
+## Configuration Model (`GhosttyConfig`)
+
+- **Config path**: `$XDG_CONFIG_HOME/ghostty/config`, falling back to `$HOME/.config/ghostty/config` (or `TermuxConstants.TERMUX_HOME_DIR_PATH`).
+- **Theme lookup order**:
+  1. User themes dir (`$XDG_CONFIG_HOME/ghostty/themes/<name>` or `$HOME/.config/ghostty/themes/<name>`)
+  2. Bundled APK assets (`assets/ghostty/themes/<name>`)
+  - Theme names containing `..`, `/`, or `\` are rejected to prevent path traversal.
+- **Merge precedence**: Theme values load first; explicit keys in `config` override theme values.
+- **Dark/light theme syntax**: Supports Ghostty theme resolution with `isDarkMode` context from `Configuration.UI_MODE_NIGHT_MASK`.
+
+### Supported Config Keys
+
+| Key | Type / Values | Default |
+|---|---|---|
+| `theme` | Theme name (or light/dark spec) | `null` |
+| `font-family` | String | `null` |
+| `font-size` | Positive float | `13.0` |
+| `background` | Color hex | `#282C34` |
+| `foreground` | Color hex | `#FFFFFF` |
+| `cursor-color` | Color hex | `#FFFFFF` |
+| `cursor-style` | `block`, `bar`, `underline` | `block` |
+| `cursor-style-blink` | Boolean | `null` (use VT state) |
+| `selection-background` | Color hex | `null` |
+| `selection-foreground` | Color hex | `null` |
+| `palette` | `<index>=<color>` | Theme / VT palette |
+| `scrollback-limit` | Integer | `10000` |
+| `window-padding-x` | Integer (px) | `0` |
+| `window-padding-y` | Integer (px) | `0` |
+| `background-opacity` | Float `[0.0, 1.0]` | `1.0` |
+| `copy-on-select` | Boolean | `false` |
+
+### Bundled Themes (`app/src/main/assets/ghostty/themes/`)
+
+- `Catppuccin Latte`
+- `Catppuccin Mocha`
+- `Dracula`
+- `Gruvbox Dark`
+- `Nord`
+- `OneHalfDark`
+- `Solarized Dark`
+- `TokyoNight`
+
+## Rendering Design (`ITerminalRenderer` / `GhosttyCanvasRenderer`)
+
+- **Decoupled renderer contract**: `TerminalView` talks to `ITerminalRenderer` so the current `Canvas` renderer can be replaced by a GLES/Vulkan backend without rewriting view or session logic.
+- **Supported attributes**: Full RGB + 256-color palette, bold, italic, faint, inverse, invisible, underline (3-bit style), strikethrough, overline, wide/spacer cells, grapheme clusters, and cursor overrides (`BAR`, `BLOCK`, `UNDERLINE`, `BLOCK_HOLLOW`).
+- **Inline graphics**: Kitty graphics protocol rendered as filtered RGBA8888 `Bitmap` placements cached in a `SparseArray<Bitmap>` (64 MiB native storage cap, local file loading disabled).
+- **Padding & opacity**: Configurable via `setPadding(paddingX, paddingY)` and clamped `setBackgroundOpacity(0.0f..1.0f)`.
+
+## Onboarding & Bootstrap Flow (`BootstrapBottomSheetDialog`)
+
+First-run setup replaces raw blocking progress dialogs with a non-dismissible 2-page dark `BottomSheetDialog` (`dialog_bootstrap_bottom_sheet.xml`):
+
+- **Page 1 — Environment Setup**: Installs the Termux bootstrap environment with live monospace verbose output inside a scrollable dark log container (`bg_log_container.xml`).
+- **Page 2 — Package Update**: Offers optional `pkg` update with live log streaming and clear primary/secondary pill actions (`bg_pill_primary.xml`, `bg_pill_secondary.xml`).
+- **Motion & Tactility**:
+  - `AutoTransition` (`220ms`, `DecelerateInterpolator`) for layout state changes.
+  - Cross-fade + scale icon transitions (`120ms`, `0.75x`).
+  - Tactile press scaling on primary/secondary action buttons.
+  - 2-dot page indicator (`bootstrap_page_dot_1`, `bootstrap_page_dot_2`).
+- **Icons**: Tabler vector icons (`ic_tabler_check`, `ic_tabler_keyboard`, `ic_tabler_package`, `ic_tabler_plus`, `ic_tabler_settings`, `ic_tabler_terminal_2`).

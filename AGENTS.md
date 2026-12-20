@@ -1,0 +1,72 @@
+# Agent Guide (`ghostty-termux`)
+
+Instructions for AI coding agents working in this repository. Read [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md), and [RULES.md](RULES.md) before making non-trivial changes.
+
+## Repository Context
+
+- **Base repo**: `origin` points to upstream `https://github.com/termux/termux-app.git` at base commit `29e2f15`. **Do not push directly to `origin`.**
+- **Personal backup repo**: Private repo `batuhantrkgl/ghostty-termux-patches` stores:
+  - `BASE_COMMIT.txt` (upstream commit hash)
+  - `ghostty-termux.patch` (`git diff --binary`)
+  - `untracked/` (all new Ghostty files including `terminal-emulator/src/main/cpp/`)
+  - `build_libghostty_vt.sh` (from `~/ghostty-vt-android/`)
+- **Companion script**: `~/ghostty-vt-android/build_libghostty_vt.sh` rebuilds `libghostty-vt.a` using Zig `0.17.0` and NDK `27.3.13750724`.
+
+## Files Owned by the Ghostty Overlay
+
+### New / Untracked Files
+- `terminal-emulator/src/main/cpp/CMakeLists.txt`
+- `terminal-emulator/src/main/cpp/ghostty_jni.cpp`
+- `terminal-emulator/src/main/cpp/third_party/ghostty-vt/{arm64-v8a,x86_64}/`
+- `terminal-emulator/src/main/java/com/termux/terminal/GhosttyNative.java`
+- `terminal-emulator/src/main/java/com/termux/terminal/GhosttyTerminalBackend.java`
+- `terminal-emulator/src/main/java/com/termux/terminal/GhosttyKeyMapper.java`
+- `terminal-view/src/main/java/com/termux/view/ITerminalRenderer.java`
+- `terminal-view/src/main/java/com/termux/view/GhosttyCanvasRenderer.java`
+- `app/src/main/java/com/termux/app/ghostty/GhosttyConfig.java`
+- `app/src/main/java/com/termux/app/BootstrapBottomSheetDialog.java`
+- `app/src/main/assets/ghostty/themes/*`
+- `app/src/main/res/layout/dialog_bootstrap_bottom_sheet.xml`
+- `app/src/main/res/drawable/{bg_*,ic_tabler_*}.xml`
+- `app/src/main/res/drawable-nodpi/ic_launcher_foreground.png`
+- `app/src/test/java/com/termux/app/ghostty/GhosttyConfigTest.java`
+
+### Upstream Files Modified
+- `gradle.properties`, `app/build.gradle`, `terminal-emulator/build.gradle`, `termux-shared/build.gradle`
+- `app/src/main/res/values/strings.xml`, `app/src/main/res/layout/activity_termux.xml`, launcher mipmaps/icons
+- `app/src/main/java/com/termux/app/TermuxInstaller.java`
+- `app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java`
+- `app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java`
+- `terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java`
+- `terminal-view/src/main/java/com/termux/view/TerminalRenderer.java`
+- `terminal-view/src/main/java/com/termux/view/TerminalView.java`
+- `termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java`
+- `termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java`
+- `termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java`
+
+## Environment & Build Caveats
+
+- **ARM64 Termux host**: If running directly on Android/Termux, check installed tools first (`java`, `gradle`, `cmake`, `ninja`, `zig`, `ANDROID_HOME`). The x86_64 Linux Zig `0.17.0` and NDK `27.3.13750724` toolchains will **not** execute natively on ARM64.
+- **Prebuilt native libs**: Both `arm64-v8a` and `x86_64` `libghostty-vt.a` binaries are already committed under `terminal-emulator/src/main/cpp/third_party/ghostty-vt/`. Do not delete or overwrite them unless rebuilding both ABIs together.
+- **Target API constraints**: `minSdkVersion 24`, `targetSdkVersion 28`, `compileSdkVersion 36`, `ndkVersion 27.3.13750724`.
+
+## Standard Verification Commands (on an Android SDK host)
+
+```sh
+# JVM unit tests (includes GhosttyConfigTest)
+./gradlew :app:testDebugUnitTest
+
+# Debug APK build (split ABIs: arm64-v8a, x86_64)
+./gradlew :app:assembleDebug
+
+# Clone package build alongside stock Termux
+./gradlew :app:assembleDebug -PtermuxPackageName=com.batuhantrkgl.ghostty
+```
+
+## Updating the Patch Backup
+
+When exporting changes back to `batuhantrkgl/ghostty-termux-patches`:
+1. Save `git rev-parse HEAD > BASE_COMMIT.txt`.
+2. Export `git diff --binary > ghostty-termux.patch` (exclude temporary/doc artifacts only if unwanted).
+3. Sync `git ls-files --others --exclude-standard` into `untracked/` preserving relative paths.
+4. Commit and push to the private `batuhantrkgl/ghostty-termux-patches` repo.

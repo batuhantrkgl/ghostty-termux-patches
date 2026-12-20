@@ -1,0 +1,29 @@
+steps:
+  - label: ":ghost: Test & Build Ghostty (ghostty-termux)"
+    commands:
+      - |
+        set -euo pipefail
+        chmod +x tools/ci_build.sh
+
+        echo "--- :git: Assembling termux-app + ghostty-termux overlay"
+        rm -rf build-src dist
+        mkdir -p dist
+        BASE_COMMIT="$$(tr -d '[:space:]' < BASE_COMMIT.txt)"
+        git clone https://github.com/termux/termux-app.git build-src
+        git -C build-src checkout "$$BASE_COMMIT"
+        git -C build-src apply ../ghostty-termux.patch
+        cp -a untracked/. build-src/
+
+        echo "--- :android: Running unit tests & building APKs in Docker"
+        docker run --rm \
+          -v "$$PWD:/workspace" \
+          -w /workspace/build-src \
+          -e TERMUX_PACKAGE_NAME="$${TERMUX_PACKAGE_NAME:-com.termux}" \
+          ghcr.io/cirruslabs/android-sdk:35 \
+          bash /workspace/tools/ci_build.sh
+
+        echo "--- :package: Collecting artifacts"
+        cp build-src/app/build/outputs/apk/debug/*.apk dist/ 2>/dev/null || true
+        ls -lh dist/
+    artifact_paths:
+      - "dist/*"
