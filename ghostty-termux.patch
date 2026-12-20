@@ -586,7 +586,7 @@ index 61935d9..04c22a4 100644
      }
  
 diff --git a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
-index bd78914..00e548b 100644
+index bd78914..6649e31 100644
 --- a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
 +++ b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
 @@ -24,9 +24,11 @@ import com.termux.app.TermuxActivity;
@@ -609,7 +609,7 @@ index bd78914..00e548b 100644
  
      private static final int MAX_SESSIONS = 8;
  
-@@ -510,8 +513,55 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
+@@ -510,8 +513,68 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
              }
              updateBackgroundColor();
  
@@ -662,11 +662,24 @@ index bd78914..00e548b 100644
 +                mGhosttyConfig.getWindowPaddingY(),
 +                mGhosttyConfig.getBackgroundOpacity(),
 +                mGhosttyConfig.isCopyOnSelect());
++
++            // Sync Ghostty Extra Keys keycaps dynamically with the active theme.
++            if (mActivity.getExtraKeysView() != null) {
++                int barBg = blendHex(effectiveBg, 0xFF000000, 0.25f);
++                int keycapBg = blendHex(effectiveBg, effectiveFg, 0.08f);
++                int keycapBorder = blendHex(effectiveBg, effectiveFg, 0.16f);
++                int keycapPressed = blendHex(effectiveBg, effectiveFg, 0.20f);
++                int accent = (mGhosttyConfig.getPaletteColor(4) != null)
++                    ? mGhosttyConfig.getPaletteColor(4)
++                    : 0xFF7AA2F7;
++                mActivity.getExtraKeysView().setGhosttyKeycapTheme(
++                    barBg, keycapBg, keycapBorder, keycapPressed, effectiveFg, accent);
++            }
 +            updateBackgroundColor();
          } catch (Exception e) {
              Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForFontAndColors()", e);
          }
-@@ -519,10 +569,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
+@@ -519,10 +582,20 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
  
      public void updateBackgroundColor() {
          if (!mActivity.isVisible()) return;
@@ -680,6 +693,14 @@ index bd78914..00e548b 100644
 +        mActivity.getWindow().getDecorView().setBackgroundColor(bgColor);
 +        mActivity.getWindow().setStatusBarColor(GhosttyConfig.DEFAULT_SURFACE_DARK);
 +        mActivity.getWindow().setNavigationBarColor(GhosttyConfig.DEFAULT_SURFACE_DARK);
++    }
++
++    private static int blendHex(int base, int overlay, float ratio) {
++        float inv = 1f - ratio;
++        int r = Math.round(((base >> 16) & 0xFF) * inv + ((overlay >> 16) & 0xFF) * ratio);
++        int g = Math.round(((base >> 8) & 0xFF) * inv + ((overlay >> 8) & 0xFF) * ratio);
++        int b = Math.round((base & 0xFF) * inv + (overlay & 0xFF) * ratio);
++        return (0xFF << 24) | (r << 16) | (g << 8) | b;
      }
  
  }
@@ -6166,6 +6187,271 @@ index 534936f..9101139 100644
      /** Termux GitHub repo name */
      public static final String TERMUX_GITHUB_REPO_NAME = "termux-app"; // Default: "termux-app"
      /** Termux GitHub repo url */
+diff --git a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
+index 4fbbf1e..4bcba1c 100644
+--- a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
++++ b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
+@@ -208,6 +208,14 @@ public final class ExtraKeysView extends GridLayout {
+     protected SpecialButtonsLongHoldRunnable mSpecialButtonsLongHoldRunnable;
+     protected int mLongPressCount;
+ 
++    // Ghostty rounded keycap styling (synced dynamically from active Ghostty theme).
++    private boolean mUseGhosttyKeycaps = true;
++    private int mKeycapBarBackgroundColor = 0xFF141414;
++    private int mKeycapBackgroundColor = 0xFF1E222A;
++    private int mKeycapBorderColor = 0xFF2E3440;
++    private int mKeycapPressedColor = 0xFF2F3647;
++    private int mKeycapActiveAccentColor = 0xFF7AA2F7;
++
+ 
+     public ExtraKeysView(Context context, AttributeSet attrs) {
+         super(context, attrs);
+@@ -332,6 +340,97 @@ public final class ExtraKeysView extends GridLayout {
+         mButtonTextAllCaps = buttonTextAllCaps;
+     }
+ 
++    /**
++     * Configure rounded Ghostty keycap colors (typically derived from the active Ghostty theme)
++     * and restyle any currently attached key buttons.
++     */
++    public void setGhosttyKeycapTheme(
++        int barBgColor,
++        int keycapBgColor,
++        int keycapBorderColor,
++        int keycapPressedColor,
++        int textColor,
++        int activeAccentColor) {
++        mUseGhosttyKeycaps = true;
++        mKeycapBarBackgroundColor = barBgColor;
++        mKeycapBackgroundColor = keycapBgColor;
++        mKeycapBorderColor = keycapBorderColor;
++        mKeycapPressedColor = keycapPressedColor;
++        mKeycapActiveAccentColor = activeAccentColor;
++        setButtonColors(textColor, activeAccentColor, keycapBgColor, keycapPressedColor);
++        setBackgroundColor(barBgColor);
++
++        int pad = dpToPx(2);
++        setPadding(pad, pad, pad, pad);
++
++        for (int i = 0; i < getChildCount(); i++) {
++            View child = getChildAt(i);
++            if (child instanceof MaterialButton) {
++                MaterialButton btn = (MaterialButton) child;
++                boolean active = isSpecialButtonActive(btn);
++                boolean locked = isSpecialButtonLocked(btn);
++                applyKeycapStyle(btn, active, locked, false);
++                btn.setTextColor(active ? activeAccentColor : textColor);
++            }
++        }
++    }
++
++    void applyKeycapStyle(@NonNull View view, boolean active, boolean locked, boolean pressed) {
++        if (!mUseGhosttyKeycaps) {
++            view.setBackgroundColor(pressed ? mButtonActiveBackgroundColor : mButtonBackgroundColor);
++            return;
++        }
++        android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
++        gd.setCornerRadius(dpToPxF(7f));
++        if (pressed) {
++            gd.setColor(mKeycapPressedColor);
++            gd.setStroke(dpToPx(1), mKeycapActiveAccentColor);
++        } else if (active || locked) {
++            gd.setColor(blendColor(mKeycapBackgroundColor, mKeycapActiveAccentColor, locked ? 0.30f : 0.18f));
++            gd.setStroke(Math.max(1, dpToPx(locked ? 1.5f : 1f)), mKeycapActiveAccentColor);
++        } else {
++            gd.setColor(mKeycapBackgroundColor);
++            gd.setStroke(Math.max(1, dpToPx(1)), mKeycapBorderColor);
++        }
++        view.setBackground(gd);
++        if (view instanceof MaterialButton) {
++            MaterialButton btn = (MaterialButton) view;
++            btn.setTypeface(android.graphics.Typeface.MONOSPACE, (active || locked)
++                ? android.graphics.Typeface.BOLD
++                : android.graphics.Typeface.NORMAL);
++        }
++    }
++
++    private boolean isSpecialButtonActive(@NonNull MaterialButton button) {
++        for (SpecialButtonState state : mSpecialButtons.values()) {
++            if (state.buttons.contains(button)) return state.isActive;
++        }
++        return false;
++    }
++
++    private boolean isSpecialButtonLocked(@NonNull MaterialButton button) {
++        for (SpecialButtonState state : mSpecialButtons.values()) {
++            if (state.buttons.contains(button)) return state.isLocked;
++        }
++        return false;
++    }
++
++    private int dpToPx(float dp) {
++        return Math.round(dpToPxF(dp));
++    }
++
++    private float dpToPxF(float dp) {
++        return dp * getResources().getDisplayMetrics().density;
++    }
++
++    private static int blendColor(int base, int overlay, float ratio) {
++        float inv = 1f - ratio;
++        int r = Math.round(((base >> 16) & 0xFF) * inv + ((overlay >> 16) & 0xFF) * ratio);
++        int g = Math.round(((base >> 8) & 0xFF) * inv + ((overlay >> 8) & 0xFF) * ratio);
++        int b = Math.round((base & 0xFF) * inv + (overlay & 0xFF) * ratio);
++        return (0xFF << 24) | (r << 16) | (g << 8) | b;
++    }
++
+ 
+     /** Get {@link #mLongPressTimeout}. */
+     public int getLongPressTimeout() {
+@@ -397,6 +496,14 @@ public final class ExtraKeysView extends GridLayout {
+         setRowCount(buttons.length);
+         setColumnCount(maximumLength(buttons));
+ 
++        if (mUseGhosttyKeycaps) {
++            setBackgroundColor(mKeycapBarBackgroundColor);
++            int pad = dpToPx(2);
++            setPadding(pad, pad, pad, pad);
++        }
++
++        int gapPx = mUseGhosttyKeycaps ? dpToPx(2) : 0;
++
+         for (int row = 0; row < buttons.length; row++) {
+             for (int col = 0; col < buttons[row].length; col++) {
+                 final ExtraKeyButton buttonInfo = buttons[row][col];
+@@ -413,6 +520,19 @@ public final class ExtraKeysView extends GridLayout {
+                 button.setTextColor(mButtonTextColor);
+                 button.setAllCaps(mButtonTextAllCaps);
+                 button.setPadding(0, 0, 0, 0);
++                button.setMinHeight(0);
++                button.setMinWidth(0);
++                button.setMinimumHeight(0);
++                button.setMinimumWidth(0);
++                if (mUseGhosttyKeycaps) {
++                    button.setInsetTop(0);
++                    button.setInsetBottom(0);
++                    button.setBackgroundTintList(null);
++                    boolean active = isSpecialButtonActive(button);
++                    boolean locked = isSpecialButtonLocked(button);
++                    applyKeycapStyle(button, active, locked, false);
++                    button.setTextSize(11.5f);
++                }
+ 
+                 button.setOnClickListener(view -> {
+                     performExtraKeyButtonHapticFeedback(view, buttonInfo, button);
+@@ -420,9 +540,11 @@ public final class ExtraKeysView extends GridLayout {
+                 });
+ 
+                 button.setOnTouchListener((view, event) -> {
++                    boolean active = (view instanceof MaterialButton) && isSpecialButtonActive((MaterialButton) view);
++                    boolean locked = (view instanceof MaterialButton) && isSpecialButtonLocked((MaterialButton) view);
+                     switch (event.getAction()) {
+                         case MotionEvent.ACTION_DOWN:
+-                            view.setBackgroundColor(mButtonActiveBackgroundColor);
++                            applyKeycapStyle(view, active, locked, true);
+                             // Start long press scheduled executors which will be stopped in next MotionEvent
+                             startScheduledExecutors(view, buttonInfo, button);
+                             return true;
+@@ -432,23 +554,22 @@ public final class ExtraKeysView extends GridLayout {
+                                 // Show popup on swipe up
+                                 if (mPopupWindow == null && event.getY() < 0) {
+                                     stopScheduledExecutors();
+-                                    view.setBackgroundColor(mButtonBackgroundColor);
++                                    applyKeycapStyle(view, active, locked, false);
+                                     showPopup(view, buttonInfo.getPopup());
+                                 }
+                                 if (mPopupWindow != null && event.getY() > 0) {
+-                                    view.setBackgroundColor(mButtonActiveBackgroundColor);
++                                    applyKeycapStyle(view, active, locked, true);
+                                     dismissPopup();
+                                 }
+                             }
+                             return true;
+ 
+                         case MotionEvent.ACTION_CANCEL:
+-                            view.setBackgroundColor(mButtonBackgroundColor);
++                            applyKeycapStyle(view, active, locked, false);
+                             stopScheduledExecutors();
+                             return true;
+ 
+                         case MotionEvent.ACTION_UP:
+-                            view.setBackgroundColor(mButtonBackgroundColor);
+                             stopScheduledExecutors();
+                             // If ACTION_UP up was not from a repetitive key or was with a key with a popup button
+                             if (mLongPressCount == 0 || mPopupWindow != null) {
+@@ -462,6 +583,9 @@ public final class ExtraKeysView extends GridLayout {
+                                     view.performClick();
+                                 }
+                             }
++                            boolean afterActive = (view instanceof MaterialButton) && isSpecialButtonActive((MaterialButton) view);
++                            boolean afterLocked = (view instanceof MaterialButton) && isSpecialButtonLocked((MaterialButton) view);
++                            applyKeycapStyle(view, afterActive, afterLocked, false);
+                             return true;
+ 
+                         default:
+@@ -476,7 +600,7 @@ public final class ExtraKeysView extends GridLayout {
+                 } else {
+                     param.height = 0;
+                 }
+-                param.setMargins(0, 0, 0, 0);
++                param.setMargins(gapPx, gapPx, gapPx, gapPx);
+                 param.columnSpec = GridLayout.spec(col, GridLayout.FILL, 1.f);
+                 param.rowSpec = GridLayout.spec(row, GridLayout.FILL, 1.f);
+                 button.setLayoutParams(param);
+@@ -606,14 +730,30 @@ public final class ExtraKeysView extends GridLayout {
+         button.setMinimumHeight(0);
+         button.setWidth(width);
+         button.setHeight(height);
+-        button.setBackgroundColor(mButtonActiveBackgroundColor);
++        if (mUseGhosttyKeycaps) {
++            button.setInsetTop(0);
++            button.setInsetBottom(0);
++            button.setBackgroundTintList(null);
++            button.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
++            button.setTextSize(12f);
++            android.graphics.drawable.GradientDrawable popupBg = new android.graphics.drawable.GradientDrawable();
++            popupBg.setCornerRadius(dpToPxF(8f));
++            popupBg.setColor(mKeycapPressedColor);
++            popupBg.setStroke(Math.max(1, dpToPx(1.5f)), mKeycapActiveAccentColor);
++            button.setBackground(popupBg);
++        } else {
++            button.setBackgroundColor(mButtonActiveBackgroundColor);
++        }
+         mPopupWindow = new PopupWindow(this);
+         mPopupWindow.setWidth(LayoutParams.WRAP_CONTENT);
+         mPopupWindow.setHeight(LayoutParams.WRAP_CONTENT);
+         mPopupWindow.setContentView(button);
+         mPopupWindow.setOutsideTouchable(true);
+         mPopupWindow.setFocusable(false);
+-        mPopupWindow.showAsDropDown(view, 0, -2 * height);
++        if (mUseGhosttyKeycaps) {
++            mPopupWindow.setElevation(dpToPxF(6f));
++        }
++        mPopupWindow.showAsDropDown(view, 0, -2 * height - (mUseGhosttyKeycaps ? dpToPx(6) : 0));
+     }
+ 
+     public void dismissPopup() {
+diff --git a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/SpecialButtonState.java b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/SpecialButtonState.java
+index 606dcc4..f18efbf 100644
+--- a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/SpecialButtonState.java
++++ b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/SpecialButtonState.java
+@@ -40,12 +40,16 @@ public class SpecialButtonState {
+         isActive = value;
+         for (MaterialButton button : buttons) {
+             button.setTextColor(value ? mExtraKeysView.getButtonActiveTextColor() : mExtraKeysView.getButtonTextColor());
++            mExtraKeysView.applyKeycapStyle(button, isActive, isLocked, false);
+         }
+     }
+ 
+     /** Set {@link #isLocked}. */
+     public void setIsLocked(boolean value) {
+         isLocked = value;
++        for (MaterialButton button : buttons) {
++            mExtraKeysView.applyKeycapStyle(button, isActive, isLocked, false);
++        }
+     }
+ 
+ }
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 index acabc47..1a5175b 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
