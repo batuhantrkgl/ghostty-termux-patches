@@ -43,7 +43,7 @@ steps:
         docker run --rm \
           -v "$$PWD:/workspace" \
           -w /workspace/build-src \
-          -e TERMUX_PACKAGE_NAME="$${TERMUX_PACKAGE_NAME:-com.termux}" \
+          -e TERMUX_PACKAGE_NAME="$${TERMUX_PACKAGE_NAME:-com.batuhantrkgl.ghostty}" \
           -e RELEASE_BUILD="$${RELEASE_BUILD:-0}" \
           "$${DOCKER_SIGN_ARGS[@]}" \
           ghcr.io/cirruslabs/android-sdk:35 \
