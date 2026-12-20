@@ -681,10 +681,17 @@ static int cmd_remove(int count, char **pkgs) {
     char info_dir[PATH_MAX];
     snprintf(info_dir, sizeof(info_dir), "%s/info", g_admindir);
     for (int i = 0; i < count; i++) {
+        char pkg[256];
+        snprintf(pkg, sizeof(pkg), "%s", pkgs[i]);
+        char *colon = strchr(pkg, ':');
+        if (colon) *colon = '\0';
+
         printf("Removing %s ...\n", pkgs[i]);
-        status_printf("processing: remove: %s\n", pkgs[i]);
+        status_printf("processing: remove: %s\n", pkg);
+        status_printf("status: %s: half-configured\n", pkg);
+        status_printf("status: %s: half-installed\n", pkg);
         char list_path[PATH_MAX];
-        snprintf(list_path, sizeof(list_path), "%s/%s.list", info_dir, pkgs[i]);
+        snprintf(list_path, sizeof(list_path), "%s/%s.list", info_dir, pkg);
         FILE *fp = fopen(list_path, "rb");
         if (fp) {
             char line[PATH_MAX];
@@ -700,8 +707,8 @@ static int cmd_remove(int count, char **pkgs) {
             fclose(fp);
             unlink(list_path);
         }
-        update_status_file(pkgs[i], NULL);
-        status_printf("status: %s: not-installed\n", pkgs[i]);
+        update_status_file(pkg, NULL);
+        status_printf("status: %s: not-installed\n", pkg);
     }
     return 0;
 }
