@@ -35,7 +35,9 @@ flowchart LR
 | **Canvas renderer** | `terminal-view/src/main/java/com/termux/view/GhosttyCanvasRenderer.java` | Consumes `nativeRenderUpdate` flat buffers, draws RGB/palette colors, text styles, wide/grapheme cells, cursor, selection, and Kitty graphics RGBA8888 placements. |
 | **Config & themes** | `app/src/main/java/com/termux/app/ghostty/GhosttyConfig.java` | Parses `~/.config/ghostty/config` and resolves theme files (user themes dir first, then `assets/ghostty/themes/`). |
 | **Onboarding UI** | `app/src/main/java/com/termux/app/BootstrapBottomSheetDialog.java` | 2-page `BottomSheetDialog` for bootstrap installation (Page 1) and optional `pkg` update (Page 2) with live monospace logs. |
-| **Unit tests** | `app/src/test/java/com/termux/app/ghostty/GhosttyConfigTest.java` | JVM tests for `GhosttyConfig` parsing, theme resolution, and overrides. |
+| **Settings & Theme UI** | `app/src/main/java/com/termux/app/ghostty/GhosttySettingsBottomSheetDialog.java` & `GhosttyConfigWriter.java` | Live bottom-sheet settings & theme picker that updates `~/.config/ghostty/config` in place (preserving comments/unknown keys) and triggers live reload. |
+| **Notifications** | `app/src/main/java/com/termux/app/ghostty/GhosttyNotificationHelper.java` | Manages `"Ghostty Sessions"` (`InboxStyle`, Wake Lock / New Session / Exit) and `"Ghostty Alerts"` (throttled bell & background exit alerts). |
+| **Unit tests** | `app/src/test/java/com/termux/app/ghostty/*Test.java` & `terminal-emulator/src/test/java/com/termux/terminal/Ghostty*Test.java` | 118 JVM unit tests covering config parsing/writing, key mapping, native ABI invariants, notifications, URL extraction, and JVM safety. |
 
 ## JNI Render Snapshot Contract
 
@@ -70,7 +72,7 @@ If a callback runs on a thread not attached to the JVM, `ghostty_jni.cpp` attach
 Building with `-PtermuxPackageName=<custom.id>` lets Ghostty install alongside stock Termux (`com.termux`). Key adaptations:
 
 - **`app/build.gradle` & `termux-shared/build.gradle`**: Expose `termuxPackageName` as `applicationId`, `manifestPlaceholders.TERMUX_PACKAGE_NAME`, and `BuildConfig.TERMUX_PACKAGE_NAME` (app display name set to `"Ghostty"`).
-- **`TermuxShellEnvironment.java`**: When `TERMUX_PACKAGE_NAME != "com.termux"`, sets `LD_LIBRARY_PATH` to `TERMUX_LIB_PREFIX_DIR_PATH` (because stock binaries' `DT_RUNPATH` hardcodes `/data/data/com.termux`), sets `APT_CONFIG`, `PS1`, and `HISTCONTROL`.
+- **`TermuxShellEnvironment.java`**: When `TERMUX_PACKAGE_NAME != "com.termux"`, sets `LD_LIBRARY_PATH` to `TERMUX_LIB_PREFIX_DIR_PATH` (because stock binaries' `DT_RUNPATH` hardcodes `/data/data/com.termux`), sets `TERMINFO` and `TERMINFO_DIRS` to `TERMUX_PREFIX_DIR_PATH/share/terminfo` (fixing `clear` / `ncurses`), plus `APT_CONFIG`, `PS1`, and `HISTCONTROL`.
 - **`TermuxSession.java`**: Ensures `workingDirectory` exists, bypasses stock `login` binary (which hardcodes `/data/data/com.termux/files/usr`), and launches `bash --norc -i` to avoid `Permission denied` on the compiled-in `SYS_BASHRC`.
 
 ## Native & App Build Pipeline
@@ -78,3 +80,4 @@ Building with `-PtermuxPackageName=<custom.id>` lets Ghostty install alongside s
 - **Supported ABIs**: `arm64-v8a` and `x86_64` only (`minSdkVersion 24`, `compileSdkVersion 36`, `targetSdkVersion 28`, `ndkVersion 27.3.13750724`).
 - **Prebuilt `libghostty-vt.a`**: Built via `ghostty-vt-android/build_libghostty_vt.sh` using Zig `0.17.0` (`-Demit-lib-vt -Dcpu=baseline -Doptimize=ReleaseFast`) and NDK `27.3.13750724`.
 - **Android APK build**: Uses Gradle + CMake (`terminal-emulator/src/main/cpp/CMakeLists.txt`). Split APKs enabled for `arm64-v8a` and `x86_64` (`universalApk false`).
+- **Buildkite CI**: Pipeline `batuhantrkgl/ghostty-termux` (`.buildkite/pipeline.yml` + `tools/ci_build.sh`) clones `termux/termux-app` at `BASE_COMMIT.txt`, applies `ghostty-termux.patch` and `untracked/`, runs `:terminal-emulator:testDebugUnitTest :app:testDebugUnitTest` and `:app:assembleDebug` inside `ghcr.io/cirruslabs/android-sdk:35`, and uploads `dist/*.apk`.

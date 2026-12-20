@@ -77,3 +77,22 @@ First-run setup replaces raw blocking progress dialogs with a non-dismissible 2-
   - Tactile press scaling on primary/secondary action buttons.
   - 2-dot page indicator (`bootstrap_page_dot_1`, `bootstrap_page_dot_2`).
 - **Icons**: Tabler vector icons (`ic_tabler_check`, `ic_tabler_keyboard`, `ic_tabler_package`, `ic_tabler_plus`, `ic_tabler_settings`, `ic_tabler_terminal_2`).
+
+## Live Ghostty Settings & Theme Picker (`GhosttySettingsBottomSheetDialog`)
+
+- Opened by tapping the drawer's settings icon (long-press opens legacy `SettingsActivity`).
+- Controls: horizontal theme strip (all 8 bundled + custom `~/.config/ghostty/themes/` entries with bg/fg color swatches), font size slider (`8`–`28` pt), background opacity slider (`30%`–`100%`), cursor style selector (`Block`/`Bar`/`Underline`), Cursor Blink toggle, Copy-on-Select toggle, **Edit Config** (launches `${EDITOR:-nano}`), and **Termux Settings**.
+- Persists changes in place via `GhosttyConfigWriter` and reloads immediately via `checkForFontAndColors()`.
+
+## Notification Design (`GhosttyNotificationHelper`)
+
+- **Channels**: `"Ghostty Sessions"` (`IMPORTANCE_LOW`, ongoing) and `"Ghostty Alerts"` (`IMPORTANCE_DEFAULT`, auto-cancel).
+- **Accent & Icon**: `ic_tabler_terminal_2` with TokyoNight blue (`#7AA2F7`).
+- **Ongoing notification**: Compact summary (`"2 sessions · Wake lock off"`), expanded `InboxStyle` listing up to 6 sessions with shortened `~/` cwd, and 3 actions (**Wake Lock**, **New Session**, **Exit**).
+- **Alerts**: Bell (throttled to 1 per 3s per session) and session-finished alerts (with exit code) fire only when the app is backgrounded or the screen is off.
+
+## URL & Selection Interaction
+
+- **Copy/Selection**: `TextSelectionCursorController` and `TerminalView.getText()` read directly from `GhosttyTerminalBackend` when active (with single-line right-to-left `x1`/`x2` swap handling).
+- **Clickable URLs**: Single-tapping an `http://` or `https://` URL opens it via `Intent.ACTION_VIEW` (enclosing brackets/quotes and trailing punctuation trimmed).
+- **Scrollbar Sync**: `TerminalView.computeVerticalScroll*` reads directly from `GhosttyTerminalBackend.getScrollbar(...)`.

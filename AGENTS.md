@@ -24,7 +24,14 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 - `terminal-view/src/main/java/com/termux/view/ITerminalRenderer.java`
 - `terminal-view/src/main/java/com/termux/view/GhosttyCanvasRenderer.java`
 - `app/src/main/java/com/termux/app/ghostty/GhosttyConfig.java`
+- `app/src/main/java/com/termux/app/ghostty/GhosttyConfigWriter.java`
+- `app/src/main/java/com/termux/app/ghostty/GhosttyNotificationHelper.java`
+- `app/src/main/java/com/termux/app/ghostty/GhosttySettingsBottomSheetDialog.java`
 - `app/src/main/java/com/termux/app/BootstrapBottomSheetDialog.java`
+- `app/src/main/res/layout/dialog_ghostty_settings_bottom_sheet.xml`
+- `app/src/test/java/com/termux/app/ghostty/{GhosttyConfigTest,GhosttyConfigExtendedTest,GhosttyConfigWriterTest,GhosttyNotificationHelperTest}.java`
+- `terminal-emulator/src/test/java/com/termux/terminal/{GhosttyKeyMapperTest,GhosttyNativeAndBackendTest,GhosttyUrlAndScrollbarTest}.java`
+- `.buildkite/pipeline.yml`, `tools/ci_build.sh`
 - `app/src/main/assets/ghostty/themes/*`
 - `app/src/main/res/layout/dialog_bootstrap_bottom_sheet.xml`
 - `app/src/main/res/drawable/{bg_*,ic_tabler_*}.xml`
@@ -53,8 +60,8 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 ## Standard Verification Commands (on an Android SDK host)
 
 ```sh
-# JVM unit tests (includes GhosttyConfigTest)
-./gradlew :app:testDebugUnitTest
+# JVM unit tests (118 Ghostty tests across both modules)
+./gradlew :terminal-emulator:testDebugUnitTest :app:testDebugUnitTest
 
 # Debug APK build (split ABIs: arm64-v8a, x86_64)
 ./gradlew :app:assembleDebug
