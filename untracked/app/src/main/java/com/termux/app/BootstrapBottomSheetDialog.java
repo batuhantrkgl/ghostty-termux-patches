@@ -25,6 +25,7 @@ import androidx.annotation.NonNull;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.termux.R;
+import com.termux.app.ghostty.GhosttySheetStyle;
 import com.termux.shared.termux.TermuxConstants;
 
 import java.io.BufferedReader;
@@ -67,19 +68,7 @@ public final class BootstrapBottomSheetDialog {
         mDialog.setContentView(view);
         mDialog.setCancelable(false);
         mDialog.setCanceledOnTouchOutside(false);
-
-        if (mDialog.getWindow() != null) {
-            mDialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        }
-
-        View bottomSheet = mDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
-        if (bottomSheet != null) {
-            bottomSheet.setBackgroundColor(Color.TRANSPARENT);
-            BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(bottomSheet);
-            behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
-            behavior.setSkipCollapsed(true);
-            behavior.setDraggable(false);
-        }
+        GhosttySheetStyle.apply(mDialog, view, false);
 
         mRootContainer = view.findViewById(R.id.bootstrap_sheet_root);
         mIcon = view.findViewById(R.id.bootstrap_sheet_icon);

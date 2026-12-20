@@ -55,17 +55,7 @@ public final class GhosttySessionsBottomSheetDialog {
         mDialog = new BottomSheetDialog(activity);
         View view = LayoutInflater.from(activity).inflate(R.layout.dialog_ghostty_sessions_bottom_sheet, null);
         mDialog.setContentView(view);
-
-        if (mDialog.getWindow() != null) {
-            mDialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        }
-        View sheet = mDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
-        if (sheet != null) {
-            sheet.setBackgroundColor(Color.TRANSPARENT);
-            BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(sheet);
-            behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
-            behavior.setSkipCollapsed(true);
-        }
+        GhosttySheetStyle.apply(mDialog, view, true);
 
         mListContainer = view.findViewById(R.id.ghostty_sessions_list_container);
         mCountView = view.findViewById(R.id.ghostty_sessions_count);
