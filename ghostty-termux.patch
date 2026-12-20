@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index 33c88d1..6a608d7 100644
+index 33c88d1..23a1c77 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -41,7 +41,9 @@ android {
@@ -13,9 +13,12 @@ index 33c88d1..6a608d7 100644
          targetSdkVersion project.properties.targetSdkVersion.toInteger()
          versionCode 118
          versionName "0.118.0"
-@@ -51,8 +53,8 @@ android {
+@@ -50,9 +52,11 @@ android {
+         validateVersionName(versionName)
  
          buildConfigField "String", "TERMUX_PACKAGE_VARIANT", "\"" + project.ext.packageVariant + "\"" // Used by TermuxApplication class
++        def ghosttyReleaseTag = project.findProperty("ghosttyReleaseTag") ?: ""
++        buildConfigField "String", "GHOSTTY_RELEASE_TAG", "\"" + ghosttyReleaseTag + "\""
  
 -        manifestPlaceholders.TERMUX_PACKAGE_NAME = "com.termux"
 -        manifestPlaceholders.TERMUX_APP_NAME = "Termux"
@@ -24,7 +27,7 @@ index 33c88d1..6a608d7 100644
          manifestPlaceholders.TERMUX_API_APP_NAME = "Termux:API"
          manifestPlaceholders.TERMUX_BOOT_APP_NAME = "Termux:Boot"
          manifestPlaceholders.TERMUX_FLOAT_APP_NAME = "Termux:Float"
-@@ -71,8 +73,8 @@ android {
+@@ -71,8 +75,8 @@ android {
                  enable ((gradle.startParameter.taskNames.any { it.contains("Debug") } && splitAPKsForDebugBuilds == "1") ||
                      (gradle.startParameter.taskNames.any { it.contains("Release") } && splitAPKsForReleaseBuilds == "1"))
                  reset ()
@@ -35,7 +38,7 @@ index 33c88d1..6a608d7 100644
              }
          }
      }
-@@ -84,6 +86,16 @@ android {
+@@ -84,6 +88,16 @@ android {
              storePassword 'xrj45yWGLbsO7W0v'
              keyPassword 'xrj45yWGLbsO7W0v'
          }
@@ -52,7 +55,7 @@ index 33c88d1..6a608d7 100644
      }
  
      buildTypes {
-@@ -91,6 +103,9 @@ android {
+@@ -91,6 +105,9 @@ android {
              minifyEnabled true
              shrinkResources false // Reproducible builds
              proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -95,10 +98,10 @@ index 4f19afe..3170a1a 100644
          // Set background color for small notification icon
          builder.setColor(0xFF607D8B);
 diff --git a/app/src/main/java/com/termux/app/TermuxActivity.java b/app/src/main/java/com/termux/app/TermuxActivity.java
-index 0c9f741..9a81576 100644
+index 0c9f741..f3459cf 100644
 --- a/app/src/main/java/com/termux/app/TermuxActivity.java
 +++ b/app/src/main/java/com/termux/app/TermuxActivity.java
-@@ -28,6 +28,11 @@ import android.widget.Toast;
+@@ -28,6 +28,12 @@ import android.widget.Toast;
  
  import com.termux.R;
  import com.termux.app.api.file.FileReceiverActivity;
@@ -106,11 +109,12 @@ index 0c9f741..9a81576 100644
 +import com.termux.app.ghostty.GhosttyFindDialog;
 +import com.termux.app.ghostty.GhosttyMoreBottomSheetDialog;
 +import com.termux.app.ghostty.GhosttySessionsBottomSheetDialog;
++import com.termux.app.ghostty.GhosttyUpdateChecker;
 +import com.termux.app.ghostty.GhosttySettingsBottomSheetDialog;
  import com.termux.app.terminal.TermuxActivityRootView;
  import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
  import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
-@@ -251,6 +256,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -251,6 +257,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
  
          setToggleKeyboardView();
  
@@ -120,7 +124,15 @@ index 0c9f741..9a81576 100644
          registerForContextMenu(mTerminalView);
  
          FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
-@@ -566,7 +574,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -398,6 +407,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+             if (mIsVisible) {
+                 TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
+                     if (mTermuxService == null) return; // Activity might have been destroyed.
++                    GhosttyUpdateChecker.checkIfDue(TermuxActivity.this);
+                     try {
+                         boolean launchFailsafe = false;
+                         if (intent != null && intent.getExtras() != null) {
+@@ -566,7 +576,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      private void setSettingsButtonView() {
          ImageButton settingsButton = findViewById(R.id.settings_button);
          settingsButton.setOnClickListener(v -> {
@@ -137,7 +149,7 @@ index 0c9f741..9a81576 100644
          });
      }
  
-@@ -653,7 +670,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -653,7 +672,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      /** Hook system menu to show context menu instead. */
      @Override
      public boolean onCreateOptionsMenu(Menu menu) {
@@ -146,7 +158,7 @@ index 0c9f741..9a81576 100644
          return false;
      }
  
-@@ -710,7 +727,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -710,7 +729,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
          mTerminalView.onContextMenuClosed(menu);
      }
  
@@ -155,7 +167,7 @@ index 0c9f741..9a81576 100644
          if (session == null) return;
  
          final AlertDialog.Builder b = new AlertDialog.Builder(this);
-@@ -724,7 +741,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -724,7 +743,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
          b.show();
      }
  
@@ -164,7 +176,7 @@ index 0c9f741..9a81576 100644
          if (session != null) {
              session.reset();
              showToast(getResources().getString(R.string.msg_terminal_reset), true);
-@@ -837,6 +854,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+@@ -837,6 +856,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
          return (DrawerLayout) findViewById(R.id.drawer_layout);
      }
  

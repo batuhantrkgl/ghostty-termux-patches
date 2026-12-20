@@ -45,6 +45,7 @@ steps:
           -w /workspace/build-src \
           -e TERMUX_PACKAGE_NAME="$${TERMUX_PACKAGE_NAME:-com.batuhantrkgl.ghostty}" \
           -e RELEASE_BUILD="$${RELEASE_BUILD:-0}" \
+          -e RELEASE_TAG="$${RELEASE_TAG:-$${BUILDKITE_TAG:-}}" \
           "$${DOCKER_SIGN_ARGS[@]}" \
           ghcr.io/cirruslabs/android-sdk:35 \
           bash /workspace/tools/ci_build.sh

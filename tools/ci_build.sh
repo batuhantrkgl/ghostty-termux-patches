@@ -34,7 +34,11 @@ chmod +x ./gradlew
 ./gradlew "${GRADLE_ARGS[@]}" :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest
 
 if [[ "${RELEASE_BUILD:-0}" == "1" ]]; then
-  echo "==> Building release APKs (:app:assembleRelease)"
+  echo "==> Building split per-ABI release APKs (:app:assembleRelease)"
+  if [[ -n "${RELEASE_TAG:-${BUILDKITE_TAG:-}}" ]]; then
+    GRADLE_ARGS+=("-PghosttyReleaseTag=${RELEASE_TAG:-${BUILDKITE_TAG:-}}")
+  fi
+  GRADLE_ARGS+=("-PsplitAPKsForReleaseBuilds=1")
   ./gradlew "${GRADLE_ARGS[@]}" :app:assembleRelease
   ls -lh app/build/outputs/apk/release/*.apk
 else
