@@ -7115,7 +7115,7 @@ index dd935f3..1fee7fe 100644
      /** Defines the key for extra keys style */
      public static final String KEY_EXTRA_KEYS_STYLE =  "extra-keys-style"; // Default: "extra-keys-style"
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-index acabc47..563858d 100644
+index acabc47..0abd12f 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 @@ -86,9 +86,13 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
@@ -7134,7 +7134,7 @@ index acabc47..563858d 100644
              }
          }
  
-@@ -96,6 +100,32 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
+@@ -96,6 +100,34 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
      }
  
  
@@ -7155,6 +7155,8 @@ index acabc47..563858d 100644
 +        // Editor & CLI runtime overrides (binaries embed /data/data/com.termux/files/usr)
 +        environment.put("VIMRUNTIME", prefix + "/share/nvim/runtime");
 +        environment.put("VIM", prefix + "/share/vim");
++        environment.put("TMUX_TMPDIR", prefix + "/tmp");
++        environment.put("XDG_RUNTIME_DIR", prefix + "/tmp");
 +        environment.put("XDG_DATA_DIRS", prefix + "/share");
 +        environment.put("MANPATH", prefix + "/share/man");
 +        environment.put("PKG_CONFIG_PATH", prefix + "/lib/pkgconfig:" + prefix + "/share/pkgconfig");
