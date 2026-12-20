@@ -14,9 +14,9 @@ if [[ -n "${TERMUX_PACKAGE_NAME:-}" && "${TERMUX_PACKAGE_NAME}" != "com.termux" 
   GRADLE_ARGS+=("-PtermuxPackageName=${TERMUX_PACKAGE_NAME}")
 fi
 
-echo "==> Running unit tests (:app:testDebugUnitTest)"
+echo "==> Running unit tests (:terminal-emulator:testDebugUnitTest :app:testDebugUnitTest)"
 chmod +x ./gradlew
-./gradlew "${GRADLE_ARGS[@]}" :app:testDebugUnitTest
+./gradlew "${GRADLE_ARGS[@]}" :terminal-emulator:testDebugUnitTest :app:testDebugUnitTest
 
 echo "==> Building debug APKs (:app:assembleDebug)"
 ./gradlew "${GRADLE_ARGS[@]}" :app:assembleDebug
