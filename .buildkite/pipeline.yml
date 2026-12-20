@@ -3,7 +3,7 @@ steps:
     commands:
       - |
         set -euo pipefail
-        chmod +x tools/ci_build.sh
+        chmod +x tools/ci_build.sh tools/publish_release.sh
 
         echo "--- :git: Assembling termux-app + ghostty-termux overlay"
         rm -rf build-src dist
@@ -19,11 +19,19 @@ steps:
           -v "$$PWD:/workspace" \
           -w /workspace/build-src \
           -e TERMUX_PACKAGE_NAME="$${TERMUX_PACKAGE_NAME:-com.termux}" \
+          -e RELEASE_BUILD="$${RELEASE_BUILD:-0}" \
           ghcr.io/cirruslabs/android-sdk:35 \
           bash /workspace/tools/ci_build.sh
 
         echo "--- :package: Collecting artifacts"
         cp build-src/app/build/outputs/apk/debug/*.apk dist/ 2>/dev/null || true
+        cp build-src/app/build/outputs/apk/release/*.apk dist/ 2>/dev/null || true
+        (cd dist && sha256sum *.apk > SHA256SUMS.txt)
         ls -lh dist/
+
+        if [[ -n "$${BUILDKITE_TAG:-$${RELEASE_TAG:-}}" ]]; then
+          echo "--- :github: Publishing GitHub Release"
+          bash tools/publish_release.sh
+        fi
     artifact_paths:
       - "dist/*"

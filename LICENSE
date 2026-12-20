@@ -1,0 +1,33 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+This repository (`ghostty-termux-patches`) is distributed under the terms of
+the GNU General Public License, version 3 only (GPL-3.0-only), matching upstream
+`termux/termux-app`.
+
+Full text of the GNU General Public License v3.0:
+https://www.gnu.org/licenses/gpl-3.0.txt
+
+-------------------------------------------------------------------------------
+Copyright & Third-Party Attributions
+-------------------------------------------------------------------------------
+
+- Original Ghostty Android overlay, JNI bridge, UI components, themes wiring,
+  tests, and CI scripts:
+  Copyright (C) 2026 Batuhan Turkoglu (batuhantrkgl) — GPL-3.0-only.
+
+- Upstream Android app shell & terminal libraries (`termux/termux-app`):
+  Copyright (C) Termux contributors — GPL-3.0-only.
+  https://github.com/termux/termux-app
+
+- `libghostty-vt` terminal emulation core (`ghostty-org/ghostty`):
+  Copyright (C) Mitchell Hashimoto & Ghostty contributors — MIT License.
+  https://github.com/ghostty-org/ghostty
+
+- Terminal Emulator for Android (`jackpal/Android-Terminal-Emulator`):
+  Copyright (C) Jack Palevich — Apache License 2.0.
+  https://github.com/jackpal/Android-Terminal-Emulator
+
+- Tabler Icons (`tabler/tabler-icons`):
+  Copyright (C) Paweł Kuna — MIT License.
+  https://github.com/tabler/tabler-icons
