@@ -53,10 +53,12 @@ public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
     private volatile String mTitle;
     private volatile String mPwd;
 
-    // Snapshot of the latest visible grid for text selection & URL/word extraction.
+    // Raw snapshot of the latest visible grid (zero-alloc copy per frame; decoded lazily).
     private int mCols;
     private int mRows;
-    private String[] mLastGridText;
+    private int[] mSnapshotCells;
+    private byte[] mSnapshotUtf8;
+    private int mSnapshotUtf8Len = 0;
 
     private GhosttyTerminalBackend(
         int cols, int rows, int cellWidthPx, int cellHeightPx, Listener listener) {
@@ -175,40 +177,51 @@ public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
     private void captureGridText(int[] meta, int[] cells, byte[] utf8) {
         int cols = meta[GhosttyNative.META_COLS];
         int rows = meta[GhosttyNative.META_ROWS];
-        if (cols <= 0 || rows <= 0 || cells.length < cols * rows * GhosttyNative.CELL_STRIDE) return;
+        int needed = cols * rows * GhosttyNative.CELL_STRIDE;
+        if (cols <= 0 || rows <= 0 || cells.length < needed) return;
 
         mCols = cols;
         mRows = rows;
-        int total = cols * rows;
-        if (mLastGridText == null || mLastGridText.length != total) {
-            mLastGridText = new String[total];
+        if (mSnapshotCells == null || mSnapshotCells.length < needed) {
+            mSnapshotCells = new int[needed];
         }
-        for (int i = 0; i < total; i++) {
-            int base = i * GhosttyNative.CELL_STRIDE;
-            int flags = cells[base + GhosttyNative.CELL_FLAGS];
-            int wide = (flags & GhosttyNative.CELL_WIDE_MASK) >>> GhosttyNative.CELL_WIDE_SHIFT;
-            if (wide == GhosttyNative.CELL_WIDE_SPACER_TAIL || wide == GhosttyNative.CELL_WIDE_SPACER_HEAD) {
-                mLastGridText[i] = "";
-                continue;
+        System.arraycopy(cells, 0, mSnapshotCells, 0, needed);
+
+        int utf8Used = Math.max(0, meta[GhosttyNative.META_UTF8_BYTES_USED]);
+        if (utf8 != null && utf8Used > 0 && utf8Used <= utf8.length) {
+            if (mSnapshotUtf8 == null || mSnapshotUtf8.length < utf8Used) {
+                mSnapshotUtf8 = new byte[Math.max(utf8Used, 4096)];
             }
-            int utf8Info = cells[base + GhosttyNative.CELL_UTF8_INFO];
-            int utf8Len = (utf8Info >>> 24) & 0xFF;
-            int utf8Off = utf8Info & 0x00FFFFFF;
-            if (utf8Len > 0 && utf8 != null && utf8Off + utf8Len <= utf8.length) {
-                mLastGridText[i] = new String(utf8, utf8Off, utf8Len, StandardCharsets.UTF_8);
-            } else {
-                int cp = cells[base + GhosttyNative.CELL_CODEPOINT];
-                if (cp > 0 && Character.isValidCodePoint(cp)) {
-                    mLastGridText[i] = new String(Character.toChars(cp));
-                } else {
-                    mLastGridText[i] = " ";
-                }
-            }
+            System.arraycopy(utf8, 0, mSnapshotUtf8, 0, utf8Used);
+            mSnapshotUtf8Len = utf8Used;
+        } else {
+            mSnapshotUtf8Len = 0;
         }
     }
 
+    private String decodeSnapshotCell(int col, int row) {
+        if (mSnapshotCells == null || row < 0 || row >= mRows || col < 0 || col >= mCols) return "";
+        int base = (row * mCols + col) * GhosttyNative.CELL_STRIDE;
+        int flags = mSnapshotCells[base + GhosttyNative.CELL_FLAGS];
+        int wide = (flags & GhosttyNative.CELL_WIDE_MASK) >>> GhosttyNative.CELL_WIDE_SHIFT;
+        if (wide == GhosttyNative.CELL_WIDE_SPACER_TAIL || wide == GhosttyNative.CELL_WIDE_SPACER_HEAD) {
+            return "";
+        }
+        int utf8Info = mSnapshotCells[base + GhosttyNative.CELL_UTF8_INFO];
+        int utf8Len = (utf8Info >>> 24) & 0xFF;
+        int utf8Off = utf8Info & 0x00FFFFFF;
+        if (utf8Len > 0 && mSnapshotUtf8 != null && utf8Off + utf8Len <= mSnapshotUtf8Len) {
+            return new String(mSnapshotUtf8, utf8Off, utf8Len, StandardCharsets.UTF_8);
+        }
+        int cp = mSnapshotCells[base + GhosttyNative.CELL_CODEPOINT];
+        if (cp > 0 && Character.isValidCodePoint(cp)) {
+            return new String(Character.toChars(cp));
+        }
+        return " ";
+    }
+
     public synchronized String getSelectedText(int x1, int y1, int x2, int y2) {
-        if (mLastGridText == null || mCols <= 0 || mRows <= 0) return "";
+        if (mSnapshotCells == null || mCols <= 0 || mRows <= 0) return "";
         int r1 = Math.max(0, Math.min(y1, mRows - 1));
         int r2 = Math.max(0, Math.min(y2, mRows - 1));
         if (r1 > r2) {
@@ -223,8 +236,7 @@ public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
             int cEnd = (r == r2) ? Math.min(mCols - 1, x2) : (mCols - 1);
             StringBuilder line = new StringBuilder();
             for (int c = cStart; c <= cEnd; c++) {
-                String cell = mLastGridText[r * mCols + c];
-                if (cell != null) line.append(cell);
+                line.append(decodeSnapshotCell(c, r));
             }
             // Trim trailing spaces on each line.
             int len = line.length();
@@ -236,25 +248,24 @@ public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
     }
 
     public synchronized String getWordAtLocation(int col, int row) {
-        if (mLastGridText == null || row < 0 || row >= mRows || col < 0 || col >= mCols) return "";
+        if (mSnapshotCells == null || row < 0 || row >= mRows || col < 0 || col >= mCols) return "";
         int c1 = col;
         int c2 = col;
-        while (c1 > 0 && !isWhitespaceCell(mLastGridText[row * mCols + c1 - 1])) c1--;
-        while (c2 < mCols - 1 && !isWhitespaceCell(mLastGridText[row * mCols + c2 + 1])) c2++;
+        while (c1 > 0 && !isWhitespaceCell(decodeSnapshotCell(c1 - 1, row))) c1--;
+        while (c2 < mCols - 1 && !isWhitespaceCell(decodeSnapshotCell(c2 + 1, row))) c2++;
         StringBuilder sb = new StringBuilder();
         for (int c = c1; c <= c2; c++) {
-            String cell = mLastGridText[row * mCols + c];
-            if (cell != null && !isWhitespaceCell(cell)) sb.append(cell);
+            String cell = decodeSnapshotCell(c, row);
+            if (!isWhitespaceCell(cell)) sb.append(cell);
         }
         return sb.toString();
     }
 
     public synchronized String getUrlAtLocation(int col, int row) {
-        if (mLastGridText == null || row < 0 || row >= mRows || col < 0 || col >= mCols) return null;
+        if (mSnapshotCells == null || row < 0 || row >= mRows || col < 0 || col >= mCols) return null;
         StringBuilder line = new StringBuilder(mCols);
         for (int c = 0; c < mCols; c++) {
-            String cell = mLastGridText[row * mCols + c];
-            line.append(cell != null ? cell : " ");
+            line.append(decodeSnapshotCell(c, row));
         }
         return extractUrlAtColumn(line.toString(), col);
     }
@@ -311,7 +322,7 @@ public final class GhosttyTerminalBackend implements GhosttyNative.Callback {
     }
 
     public synchronized String getVisibleText() {
-        if (mLastGridText == null || mCols <= 0 || mRows <= 0) return "";
+        if (mSnapshotCells == null || mCols <= 0 || mRows <= 0) return "";
         return getSelectedText(0, 0, mCols - 1, mRows - 1);
     }
 

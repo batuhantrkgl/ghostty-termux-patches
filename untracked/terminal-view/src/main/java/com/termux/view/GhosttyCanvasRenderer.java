@@ -63,6 +63,10 @@ public final class GhosttyCanvasRenderer implements ITerminalRenderer {
     private final SparseArray<Bitmap> mBitmapCache = new SparseArray<>();
     private final Rect mSrcRect = new Rect();
     private final RectF mDstRect = new RectF();
+    private char[] mRunChars = new char[256];
+    private Typeface mLastTypeface;
+    private int mLastTextColor = 0;
+    private boolean mHasLastTextColor = false;
 
     public GhosttyCanvasRenderer(int textSize, Typeface typeface) {
         mTextSize = textSize;
@@ -172,6 +176,14 @@ public final class GhosttyCanvasRenderer implements ITerminalRenderer {
         int selBg = mThemeSelectionBg != null ? mThemeSelectionBg : 0xFF44475A;
         int selFg = mThemeSelectionFg != null ? mThemeSelectionFg : defaultFg;
 
+        final float decH = Math.max(1f, mTextSize * 0.06f);
+        final float ulOff = Math.max(1f, mTextSize * 0.08f);
+        final float stOff = mFontLineSpacing * 0.5f;
+
+        if (mRunChars.length < cols * 2 + 16) {
+            mRunChars = new char[cols * 2 + 64];
+        }
+
         for (int row = 0; row < rows; row++) {
             float rowTop = mPaddingY + row * mFontLineSpacing;
             float rowBottom = rowTop + mFontLineSpacing;
@@ -183,6 +195,59 @@ public final class GhosttyCanvasRenderer implements ITerminalRenderer {
                 selx1 = (row == selectionY1) ? selectionX1 : 0;
                 selx2 = (row == selectionY2) ? selectionX2 : cols - 1;
             }
+
+            // Pass 1: Coalesce horizontally adjacent non-default background rectangles.
+            int bgRunStart = -1;
+            int bgRunColor = 0;
+            for (int col = 0; col <= cols; col++) {
+                boolean hasBg = false;
+                int effBg = defaultBg;
+                if (col < cols) {
+                    int base = (row * cols + col) * GhosttyNative.CELL_STRIDE;
+                    int bg = mCells[base + GhosttyNative.CELL_BG];
+                    int flags = mCells[base + GhosttyNative.CELL_FLAGS];
+                    if (mThemeBackground != null && bg == nativeDefaultBg) bg = defaultBg;
+
+                    boolean isSelected = (col >= selx1 && col <= selx2)
+                        || ((flags & GhosttyNative.CELL_FLAG_SELECTED) != 0);
+                    boolean inverse = (flags & GhosttyNative.STYLE_FLAG_INVERSE) != 0;
+                    if (inverse) {
+                        int fg = mCells[base + GhosttyNative.CELL_FG];
+                        if (mThemeForeground != null && fg == nativeDefaultFg) fg = defaultFg;
+                        bg = fg;
+                    }
+                    if (isSelected) {
+                        bg = selBg;
+                    }
+                    if (bg != defaultBg || isSelected || inverse) {
+                        hasBg = true;
+                        effBg = applyOpacity(bg, mBackgroundOpacity);
+                    }
+                }
+                if (hasBg && bgRunStart >= 0 && effBg == bgRunColor) {
+                    continue;
+                }
+                if (bgRunStart >= 0) {
+                    mBgPaint.setColor(bgRunColor);
+                    canvas.drawRect(
+                        mPaddingX + bgRunStart * mFontWidth,
+                        rowTop,
+                        mPaddingX + col * mFontWidth,
+                        rowBottom,
+                        mBgPaint);
+                    bgRunStart = -1;
+                }
+                if (hasBg) {
+                    bgRunStart = col;
+                    bgRunColor = effBg;
+                }
+            }
+
+            // Pass 2: Batch contiguous narrow glyphs with identical (textColor, bold, italic) into one drawText call.
+            int runLen = 0;
+            float runStartX = 0f;
+            int runColor = 0;
+            int runStyleKey = -1;
 
             for (int col = 0; col < cols; col++) {
                 int base = (row * cols + col) * GhosttyNative.CELL_STRIDE;
@@ -197,67 +262,99 @@ public final class GhosttyCanvasRenderer implements ITerminalRenderer {
 
                 int wide = (flags & GhosttyNative.CELL_WIDE_MASK) >>> GhosttyNative.CELL_WIDE_SHIFT;
                 if (wide == GhosttyNative.CELL_WIDE_SPACER_TAIL || wide == GhosttyNative.CELL_WIDE_SPACER_HEAD) {
+                    if (runLen > 0) {
+                        flushTextRun(canvas, runLen, runStartX, baseline, runColor, runStyleKey);
+                        runLen = 0;
+                    }
                     continue;
                 }
 
                 boolean isSelected = (col >= selx1 && col <= selx2)
                     || ((flags & GhosttyNative.CELL_FLAG_SELECTED) != 0);
                 boolean inverse = (flags & GhosttyNative.STYLE_FLAG_INVERSE) != 0;
-
-                if (inverse) {
-                    int tmp = fg;
-                    fg = bg;
-                    bg = tmp;
-                }
-                if (isSelected) {
-                    bg = selBg;
-                    fg = selFg;
-                }
+                if (inverse) fg = bg;
+                if (isSelected) fg = selFg;
 
                 float cellLeft = mPaddingX + col * mFontWidth;
                 float cellWidth = (wide == GhosttyNative.CELL_WIDE_WIDE) ? (mFontWidth * 2f) : mFontWidth;
                 float cellRight = cellLeft + cellWidth;
 
-                if (bg != defaultBg || isSelected || inverse) {
-                    mBgPaint.setColor(applyOpacity(bg, mBackgroundOpacity));
-                    canvas.drawRect(cellLeft, rowTop, cellRight, rowBottom, mBgPaint);
-                }
+                boolean invisible = (flags & GhosttyNative.STYLE_FLAG_INVISIBLE) != 0;
+                int utf8Len = (utf8Info >>> 24) & 0xFF;
 
-                if ((flags & GhosttyNative.STYLE_FLAG_INVISIBLE) != 0) {
-                    continue;
-                }
-
-                String glyph = extractCellText(codepoint, utf8Info);
-                if (glyph != null && !glyph.equals(" ")) {
-                    boolean bold = (flags & GhosttyNative.STYLE_FLAG_BOLD) != 0;
-                    boolean italic = (flags & GhosttyNative.STYLE_FLAG_ITALIC) != 0;
+                if (!invisible) {
                     boolean faint = (flags & GhosttyNative.STYLE_FLAG_FAINT) != 0;
-
-                    if (bold && italic) mTextPaint.setTypeface(mBoldItalicTypeface);
-                    else if (bold) mTextPaint.setTypeface(mBoldTypeface);
-                    else if (italic) mTextPaint.setTypeface(mItalicTypeface);
-                    else mTextPaint.setTypeface(mNormalTypeface);
-
                     int textColor = faint ? applyOpacity(fg, 0.65f) : fg;
-                    mTextPaint.setColor(textColor);
-                    canvas.drawText(glyph, cellLeft, baseline, mTextPaint);
+                    int styleKey = flags & (GhosttyNative.STYLE_FLAG_BOLD | GhosttyNative.STYLE_FLAG_ITALIC);
+
+                    if (utf8Len > 0) {
+                        // Rare grapheme cluster: flush pending batch and draw individually.
+                        if (runLen > 0) {
+                            flushTextRun(canvas, runLen, runStartX, baseline, runColor, runStyleKey);
+                            runLen = 0;
+                        }
+                        String glyph = extractCellText(codepoint, utf8Info);
+                        if (glyph != null && !" ".equals(glyph)) {
+                            applyTextPaint(textColor, styleKey);
+                            canvas.drawText(glyph, cellLeft, baseline, mTextPaint);
+                        }
+                    } else if (wide == GhosttyNative.CELL_WIDE_WIDE) {
+                        if (runLen > 0) {
+                            flushTextRun(canvas, runLen, runStartX, baseline, runColor, runStyleKey);
+                            runLen = 0;
+                        }
+                        if (codepoint > 0 && codepoint != ' ') {
+                            int n = writeCodepoint(codepoint, 0);
+                            applyTextPaint(textColor, styleKey);
+                            canvas.drawText(mRunChars, 0, n, cellLeft, baseline, mTextPaint);
+                        }
+                    } else if (codepoint <= 0 || codepoint == ' ') {
+                        // Space inside a run breaks the batch only if color/style differs later.
+                        if (runLen > 0) {
+                            flushTextRun(canvas, runLen, runStartX, baseline, runColor, runStyleKey);
+                            runLen = 0;
+                        }
+                    } else {
+                        if (runLen > 0 && (textColor != runColor || styleKey != runStyleKey)) {
+                            flushTextRun(canvas, runLen, runStartX, baseline, runColor, runStyleKey);
+                            runLen = 0;
+                        }
+                        if (runLen == 0) {
+                            runStartX = cellLeft;
+                            runColor = textColor;
+                            runStyleKey = styleKey;
+                        }
+                        if (runLen + 2 >= mRunChars.length) {
+                            flushTextRun(canvas, runLen, runStartX, baseline, runColor, runStyleKey);
+                            runLen = 0;
+                            runStartX = cellLeft;
+                            runColor = textColor;
+                            runStyleKey = styleKey;
+                        }
+                        runLen += writeCodepoint(codepoint, runLen);
+                    }
+                } else if (runLen > 0) {
+                    flushTextRun(canvas, runLen, runStartX, baseline, runColor, runStyleKey);
+                    runLen = 0;
                 }
 
-                boolean underline = (flags & GhosttyNative.STYLE_UNDERLINE_MASK) != 0;
-                if (underline) {
+                if ((flags & GhosttyNative.STYLE_UNDERLINE_MASK) != 0) {
                     mBgPaint.setColor(fg);
-                    float y = baseline + Math.max(1f, mTextSize * 0.08f);
-                    canvas.drawRect(cellLeft, y, cellRight, y + Math.max(1f, mTextSize * 0.06f), mBgPaint);
+                    float y = baseline + ulOff;
+                    canvas.drawRect(cellLeft, y, cellRight, y + decH, mBgPaint);
                 }
                 if ((flags & GhosttyNative.STYLE_FLAG_STRIKETHROUGH) != 0) {
                     mBgPaint.setColor(fg);
-                    float y = rowTop + mFontLineSpacing * 0.5f;
-                    canvas.drawRect(cellLeft, y, cellRight, y + Math.max(1f, mTextSize * 0.06f), mBgPaint);
+                    float y = rowTop + stOff;
+                    canvas.drawRect(cellLeft, y, cellRight, y + decH, mBgPaint);
                 }
                 if ((flags & GhosttyNative.STYLE_FLAG_OVERLINE) != 0) {
                     mBgPaint.setColor(fg);
-                    canvas.drawRect(cellLeft, rowTop, cellRight, rowTop + Math.max(1f, mTextSize * 0.06f), mBgPaint);
+                    canvas.drawRect(cellLeft, rowTop, cellRight, rowTop + decH, mBgPaint);
                 }
+            }
+            if (runLen > 0) {
+                flushTextRun(canvas, runLen, runStartX, baseline, runColor, runStyleKey);
             }
         }
 
@@ -348,6 +445,41 @@ public final class GhosttyCanvasRenderer implements ITerminalRenderer {
             mDstRect.set(dstLeft, dstTop, dstLeft + widthPx, dstTop + heightPx);
             canvas.drawBitmap(bmp, mSrcRect, mDstRect, mImagePaint);
         }
+    }
+
+    private void applyTextPaint(int textColor, int styleKey) {
+        boolean bold = (styleKey & GhosttyNative.STYLE_FLAG_BOLD) != 0;
+        boolean italic = (styleKey & GhosttyNative.STYLE_FLAG_ITALIC) != 0;
+        Typeface tf = (bold && italic) ? mBoldItalicTypeface
+            : bold ? mBoldTypeface
+            : italic ? mItalicTypeface
+            : mNormalTypeface;
+        if (tf != mLastTypeface) {
+            mTextPaint.setTypeface(tf);
+            mLastTypeface = tf;
+        }
+        if (!mHasLastTextColor || textColor != mLastTextColor) {
+            mTextPaint.setColor(textColor);
+            mLastTextColor = textColor;
+            mHasLastTextColor = true;
+        }
+    }
+
+    private void flushTextRun(Canvas canvas, int len, float startX, float baseline, int color, int styleKey) {
+        applyTextPaint(color, styleKey);
+        canvas.drawText(mRunChars, 0, len, startX, baseline, mTextPaint);
+    }
+
+    private int writeCodepoint(int codepoint, int offset) {
+        if (!Character.isValidCodePoint(codepoint)) {
+            mRunChars[offset] = '\uFFFD';
+            return 1;
+        }
+        if (codepoint <= 0xFFFF) {
+            mRunChars[offset] = (char) codepoint;
+            return 1;
+        }
+        return Character.toChars(codepoint, mRunChars, offset);
     }
 
     private String extractCellText(int codepoint, int utf8Info) {
