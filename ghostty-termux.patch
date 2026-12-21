@@ -220,7 +220,7 @@ index 0c9f741..a02adab 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..82f1ac2 100644
+index b141499..8aa4526 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -303,7 +303,7 @@ index b141499..82f1ac2 100644
                  whenDone.run();
                  return;
              }
-@@ -114,129 +164,464 @@ final class TermuxInstaller {
+@@ -114,129 +164,471 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -657,18 +657,20 @@ index b141499..82f1ac2 100644
 +            GHOSTTY_AM_SHIM_MARKER + "\n" +
 +            "PKG='" + safePkg + "'\n" +
 +            "AM_PREFIX=\"${PREFIX:-" + safePrefix + "}\"\n" +
-+            "AM_APK_PATH=\"$AM_PREFIX/libexec/termux-am/am.apk\"\n" +
++            "AM_SOCKET_BIN=\"$AM_PREFIX/bin/termux-am-socket\"\n" +
 +            "\n" +
 +            "if [ \"${1:-}\" = \"--version\" ]; then\n" +
 +            "    echo \"0.8.0-ghostty\"\n" +
 +            "    exit 0\n" +
 +            "fi\n" +
 +            "\n" +
-+            "i=0\n" +
-+            "n=$#\n" +
-+            "while [ \"$i\" -lt \"$n\" ]; do\n" +
-+            "    arg=\"$1\"\n" +
-+            "    shift\n" +
++            "if [ ! -x \"$AM_SOCKET_BIN\" ]; then\n" +
++            "    echo \"am: termux-am-socket not found at $AM_SOCKET_BIN (install termux-am-socket)\" >&2\n" +
++            "    exit 1\n" +
++            "fi\n" +
++            "\n" +
++            "CMD=\"\"\n" +
++            "for arg in \"$@\"; do\n" +
 +            "    case \"$arg\" in\n" +
 +            "        com.termux)\n" +
 +            "            arg=\"$PKG\" ;;\n" +
@@ -679,28 +681,33 @@ index b141499..82f1ac2 100644
 +            "        content://com.termux.files/*)\n" +
 +            "            arg=\"content://$PKG.files/${arg#content://com.termux.files/}\" ;;\n" +
 +            "    esac\n" +
-+            "    set -- \"$@\" \"$arg\"\n" +
-+            "    i=$((i + 1))\n" +
++            "    _q=\"$arg\"\n" +
++            "    _out=\"'\"\n" +
++            "    while :; do\n" +
++            "        case \"$_q\" in\n" +
++            "            *\"'\"*)\n" +
++            "                _out=\"${_out}${_q%%\\'*}'\\\\''\"\n" +
++            "                _q=\"${_q#*\\'}\" ;;\n" +
++            "            *)\n" +
++            "                _out=\"${_out}${_q}'\"\n" +
++            "                break ;;\n" +
++            "        esac\n" +
++            "    done\n" +
++            "    CMD=\"${CMD}${CMD:+ }${_out}\"\n" +
 +            "done\n" +
 +            "\n" +
-+            "if [ -w \"$AM_APK_PATH\" ]; then\n" +
-+            "    user=\"$(id -u)\"\n" +
-+            "    if [ \"$user\" != \"0\" ] && [ \"$user\" != \"1000\" ] && [ \"$user\" != \"2000\" ]; then\n" +
-+            "        chmod 0400 \"$AM_APK_PATH\" || exit $?\n" +
-+            "    fi\n" +
-+            "fi\n" +
-+            "\n" +
-+            "export CLASSPATH=\"$AM_APK_PATH\"\n" +
-+            "unset LD_LIBRARY_PATH LD_PRELOAD\n" +
-+            "exec /system/bin/app_process -Xnoimage-dex2oat / com.termux.termuxam.Am \"$@\"\n";
++            "# Route through TermuxAmSocketServer (runs inside this app's UID/package instead of\n" +
++            "# am.apk, which hardcodes callingPackage=com.termux and fails getIntentSender() checks).\n" +
++            "exec \"$AM_SOCKET_BIN\" \"$CMD\"\n";
 +    }
  
 -                    activity.runOnUiThread(whenDone);
 +    static void ensureCloneAmShim(@NonNull File prefixDir, @NonNull String pkgName, @NonNull LogSink sink) {
 +        if ("com.termux".equals(pkgName) || !prefixDir.isDirectory()) return;
 +        File amApk = new File(prefixDir, "libexec/termux-am/am.apk");
++        File amSock = new File(prefixDir, "bin/termux-am-socket");
 +        File binAm = new File(prefixDir, "bin/am");
-+        if (!amApk.isFile() && !binAm.exists()) return;
++        if (!amApk.isFile() && !amSock.isFile() && !binAm.exists()) return;
 +        try {
 +            File binDir = binAm.getParentFile();
 +            if (binDir != null && !binDir.exists()) binDir.mkdirs();
@@ -6955,6 +6962,18 @@ index 5e8d16a..ca16c81 100644
          compileSdkVersion project.properties.compileSdkVersion.toInteger()
          minSdkVersion project.properties.minSdkVersion.toInteger()
          targetSdkVersion project.properties.targetSdkVersion.toInteger()
+diff --git a/termux-shared/src/main/java/com/termux/shared/shell/am/AmSocketServer.java b/termux-shared/src/main/java/com/termux/shared/shell/am/AmSocketServer.java
+index e316ec0..d7baf47 100644
+--- a/termux-shared/src/main/java/com/termux/shared/shell/am/AmSocketServer.java
++++ b/termux-shared/src/main/java/com/termux/shared/shell/am/AmSocketServer.java
+@@ -119,6 +119,7 @@ public class AmSocketServer {
+         if (error != null) {
+             sendResultToClient(localSocketManager, clientSocket, 1, stdout.toString(),
+                 !stderr.toString().isEmpty() ? stderr + "\n\n" + error : error.toString());
++            return;
+         }
+ 
+         sendResultToClient(localSocketManager, clientSocket, 0, stdout.toString(), stderr.toString());
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java b/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
 index 534936f..9101139 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java

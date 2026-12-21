@@ -139,15 +139,66 @@ public class GhosttyClonePathTest {
     }
 
     @Test
-    public void buildAmShimScript_rewritesMainAppTargetsOnly() {
+    public void buildAmShimScript_routesThroughTermuxAmSocketAndRewritesMainAppTargets() throws Exception {
         String script = TermuxInstaller.buildAmShimScript(PKG, PREFIX);
         assertTrue(script.contains(TermuxInstaller.GHOSTTY_AM_SHIM_MARKER));
         assertTrue(script.contains("PKG='" + PKG + "'"));
-        assertTrue(script.contains("unset LD_LIBRARY_PATH LD_PRELOAD"));
-        assertTrue(script.contains("exec /system/bin/app_process -Xnoimage-dex2oat / com.termux.termuxam.Am \"$@\""));
-        assertTrue(script.contains("com.termux.app.*"));
-        assertTrue(script.contains("com.termux.service_*"));
+        assertTrue(script.contains("exec \"$AM_SOCKET_BIN\" \"$CMD\""));
+        assertFalse(script.contains("am.apk"));
+        assertFalse(script.contains("unset LD_LIBRARY_PATH LD_PRELOAD"));
         assertFalse(script.contains("com.termux.api"));
+
+        // Execute the generated POSIX shell script with a stub termux-am-socket binary
+        java.io.File tmpDir = java.nio.file.Files.createTempDirectory("ghostty-am-test-").toFile();
+        java.io.File binDir = new java.io.File(tmpDir, "bin");
+        assertTrue(binDir.mkdirs());
+        java.io.File stubSock = new java.io.File(binDir, "termux-am-socket");
+        java.nio.file.Files.write(stubSock.toPath(),
+            "#!/bin/sh\nprintf '%s' \"$1\"\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(stubSock.setExecutable(true));
+        java.io.File shimFile = new java.io.File(binDir, "am");
+        String runnableScript = TermuxInstaller.buildAmShimScript(PKG, tmpDir.getAbsolutePath())
+            .replace("#!" + tmpDir.getAbsolutePath() + "/bin/sh", "#!/bin/sh");
+        java.nio.file.Files.write(shimFile.toPath(), runnableScript.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(shimFile.setExecutable(true));
+
+        String storageOut = runCommand(tmpDir.getAbsolutePath(), shimFile.getAbsolutePath(),
+            "broadcast", "--user", "0", "-a", "com.termux.app.reload_style",
+            "--es", "com.termux.app.reload_style", "storage", "com.termux");
+        assertEquals(
+            "'broadcast' '--user' '0' '-a' '" + PKG + ".app.reload_style' '--es' '" + PKG + ".app.reload_style' 'storage' '" + PKG + "'",
+            storageOut);
+
+        String wakeOut = runCommand(tmpDir.getAbsolutePath(), shimFile.getAbsolutePath(),
+            "startservice", "--user", "0", "-a", "com.termux.service_wake_lock",
+            "com.termux/com.termux.app.TermuxService");
+        assertEquals(
+            "'startservice' '--user' '0' '-a' '" + PKG + ".service_wake_lock' '" + PKG + "/com.termux.app.TermuxService'",
+            wakeOut);
+
+        String pluginOut = runCommand(tmpDir.getAbsolutePath(), shimFile.getAbsolutePath(),
+            "broadcast", "-a", "com.termux.api.API_ACTION", "com.termux.api", "-d", "/tmp/it's a file.pdf");
+        assertEquals(
+            "'broadcast' '-a' 'com.termux.api.API_ACTION' 'com.termux.api' '-d' '/tmp/it'\\''s a file.pdf'",
+            pluginOut);
+
+        stubSock.delete();
+        shimFile.delete();
+        binDir.delete();
+        tmpDir.delete();
+    }
+
+    private static String runCommand(String prefix, String... cmd) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.environment().put("PREFIX", prefix);
+        pb.redirectErrorStream(true);
+        Process p = pb.start();
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[1024];
+        int n;
+        while ((n = p.getInputStream().read(buf)) != -1) out.write(buf, 0, n);
+        assertEquals(0, p.waitFor());
+        return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     @Test
