@@ -220,7 +220,7 @@ index 0c9f741..a02adab 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..f03ca04 100644
+index b141499..0d08ca6 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -304,7 +304,7 @@ index b141499..f03ca04 100644
                  whenDone.run();
                  return;
              }
-@@ -114,129 +165,498 @@ final class TermuxInstaller {
+@@ -114,129 +165,499 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -771,6 +771,7 @@ index b141499..f03ca04 100644
 +    static boolean needsTermuxEnvRefresh(@Nullable String existingEnv, @Nullable String expectedCompatSo) {
 +        if (existingEnv == null || existingEnv.isEmpty()) return true;
 +        if (!hasEnvKey(existingEnv, "SHELL")) return true;
++        if (!hasEnvKey(existingEnv, "TERMUX__PREFIX")) return true;
 +        if (expectedCompatSo != null && !expectedCompatSo.isEmpty()) {
 +            if (!expectedCompatSo.equals(readEnvValue(existingEnv, "LD_PRELOAD"))) return true;
 +            if (!expectedCompatSo.equals(readEnvValue(existingEnv, "GHOSTTY_COMPAT_SO"))) return true;
@@ -7308,7 +7309,7 @@ index de56a29..9e61449 100644
                                          String binary = parts[parts.length - 1];
                                          interpreter = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/" + binary;
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-index acabc47..d088c3e 100644
+index acabc47..d13c6f2 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 @@ -86,9 +86,16 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
@@ -7330,7 +7331,7 @@ index acabc47..d088c3e 100644
              }
          }
  
-@@ -96,6 +103,49 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
+@@ -96,6 +103,53 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
      }
  
  
@@ -7351,6 +7352,10 @@ index acabc47..d088c3e 100644
 +                                             @androidx.annotation.Nullable String compatSoPath) {
 +        environment.put(ENV_LD_LIBRARY_PATH, prefix + "/lib");
 +        environment.put("SHELL", prefix + "/bin/bash");
++        environment.put("TERMUX__PREFIX", prefix);
++        if (prefix.endsWith("/files/usr")) {
++            environment.put("TERMUX__HOME", prefix.substring(0, prefix.length() - "/usr".length()) + "/home");
++        }
 +        if (compatSoPath != null && !compatSoPath.isEmpty()) {
 +            environment.put("LD_PRELOAD", compatSoPath);
 +            environment.put("GHOSTTY_COMPAT_SO", compatSoPath);

@@ -115,6 +115,7 @@ cat > "${TMP}/harness.c" <<'C'
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -747,6 +748,31 @@ int main(int argc, char **argv) {
     test_dlopen();
     test_exec_spawn_and_strip();
     test_concurrency_and_vfork();
+    /* Test generic libc syscall() interception (used by Zig/Bun/Rust/Go, incl. unsigned (uint32_t)AT_FDCWD). */
+    {
+        char sp[1200], dp[1200];
+        snprintf(sp, sizeof(sp), "%s/tmp/syscall_test.txt", g_src_prefix);
+        snprintf(dp, sizeof(dp), "%s/tmp/syscall_test.txt", g_dst_prefix);
+        long uat = (long)(unsigned int)AT_FDCWD;
+        int sfd = (int)syscall(SYS_openat, uat, sp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        CHECK(sfd >= 0, "syscall(SYS_openat, (uint32_t)AT_FDCWD, ...)");
+        CHECK(write(sfd, "zig", 3) == 3, "write syscall_test");
+        close(sfd);
+        CHECK(access(dp, F_OK) == 0, "syscall openat landed in dst");
+#ifdef SYS_statx
+        unsigned char sxbuf[256];
+        memset(sxbuf, 0, sizeof(sxbuf));
+        CHECK(syscall(SYS_statx, uat, sp, 0, 0x7ffu, sxbuf) == 0, "syscall(SYS_statx, (uint32_t)AT_FDCWD, ...)");
+#endif
+#ifdef SYS_faccessat
+        CHECK(syscall(SYS_faccessat, uat, sp, R_OK, 0) == 0, "syscall(SYS_faccessat, ...)");
+#endif
+#ifdef SYS_unlinkat
+        CHECK(syscall(SYS_unlinkat, uat, sp, 0) == 0, "syscall(SYS_unlinkat, ...)");
+#endif
+        CHECK(access(dp, F_OK) == -1 && errno == ENOENT, "syscall unlinkat removed dst");
+        OK("generic syscall() interception (SYS_openat/SYS_statx/SYS_faccessat/SYS_unlinkat + (uint32_t)AT_FDCWD)");
+    }
     printf("==> ALL %d ghostty-compat LD_PRELOAD test groups PASSED\n", g_pass);
     return 0;
 }

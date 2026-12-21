@@ -362,7 +362,9 @@ static inline void format_proc_fd_path(int fd, char *out, size_t out_sz) {
     out[pl] = '\0';
 }
 
+/* Forward declaration: real_readlink / real_syscall are declared below with the rest of the real slots. */
 static ssize_t readlink_fd_raw(int dirfd, char *base, size_t base_sz);
+static long raw_syscall(long n, long a1, long a2, long a3, long a4, long a5, long a6);
 
 NOINLINE static bool translate_rel_path_slow(int dirfd, const char *src, char *out, size_t out_sz, bool *overflow) {
     if (overflow) *overflow = false;
@@ -372,7 +374,7 @@ NOINLINE static bool translate_rel_path_slow(int dirfd, const char *src, char *o
 
     char base[PATH_MAX];
     if (dirfd == AT_FDCWD) {
-        long r = syscall(SYS_getcwd, base, sizeof(base));
+        long r = raw_syscall(SYS_getcwd, (long)base, (long)sizeof(base), 0, 0, 0, 0);
         if (r <= 1) return false;
         base[sizeof(base) - 1] = '\0';
     } else if (dirfd >= 0) {
@@ -524,14 +526,66 @@ DECL_REAL(int, posix_spawn_file_actions_addopen, (ghostty_psfa_t *, int, const c
 DECL_REAL(int, posix_spawn_file_actions_addchdir_np, (ghostty_psfa_t *, const char *))
 DECL_REAL(int, system, (const char *))
 DECL_REAL(FILE *, popen, (const char *, const char *))
+#if !defined(__aarch64__) && !defined(__x86_64__) && !defined(__arm__)
+DECL_REAL(long, syscall, (long, long, long, long, long, long, long))
+#endif
+
+static long direct_syscall(long n, long a1, long a2, long a3, long a4, long a5, long a6) {
+    long r;
+#if defined(__aarch64__)
+    register long x8 __asm__("x8") = n;
+    register long x0 __asm__("x0") = a1;
+    register long x1 __asm__("x1") = a2;
+    register long x2 __asm__("x2") = a3;
+    register long x3 __asm__("x3") = a4;
+    register long x4 __asm__("x4") = a5;
+    register long x5 __asm__("x5") = a6;
+    __asm__ __volatile__("svc #0"
+        : "+r"(x0)
+        : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
+        : "memory");
+    r = x0;
+#elif defined(__x86_64__)
+    register long r10 __asm__("r10") = a4;
+    register long r8  __asm__("r8")  = a5;
+    register long r9  __asm__("r9")  = a6;
+    __asm__ __volatile__("syscall"
+        : "=a"(r)
+        : "0"(n), "D"(a1), "S"(a2), "d"(a3), "r"(r10), "r"(r8), "r"(r9)
+        : "rcx", "r11", "memory");
+#elif defined(__arm__)
+    register long r7 __asm__("r7") = n;
+    register long r0 __asm__("r0") = a1;
+    register long r1 __asm__("r1") = a2;
+    register long r2 __asm__("r2") = a3;
+    register long r3 __asm__("r3") = a4;
+    register long r4 __asm__("r4") = a5;
+    register long r5 __asm__("r5") = a6;
+    __asm__ __volatile__("svc #0"
+        : "+r"(r0)
+        : "r"(r7), "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5)
+        : "memory");
+    r = r0;
+#else
+    fn_syscall_t fn = real_syscall();
+    return fn ? fn(n, a1, a2, a3, a4, a5, a6) : -1;
+#endif
+    if ((unsigned long)r >= (unsigned long)-4095L) {
+        errno = (int)-r;
+        return -1;
+    }
+    return r;
+}
+
+static long raw_syscall(long n, long a1, long a2, long a3, long a4, long a5, long a6) {
+    return direct_syscall(n, a1, a2, a3, a4, a5, a6);
+}
 
 static ssize_t readlink_fd_raw(int dirfd, char *base, size_t base_sz) {
     char proc_path[64];
     format_proc_fd_path(dirfd, proc_path, sizeof(proc_path));
     int saved = errno;
-    t_in_shim++;
-    ssize_t rl = (ssize_t)syscall(SYS_readlinkat, AT_FDCWD, proc_path, base, base_sz);
-    t_in_shim--;
+    ssize_t rl = (ssize_t)raw_syscall(SYS_readlinkat, AT_FDCWD, (long)proc_path, (long)base, (long)base_sz, 0, 0);
     errno = saved;
     return rl;
 }
@@ -557,7 +611,7 @@ EXPORT int open(const char *path, int flags, ...) {
     }
     fn_open_t fn = real_open();
     if (__builtin_expect(!fn, 0)) {
-        return (int)syscall(SYS_openat, AT_FDCWD, path, flags, mode);
+        return (int)raw_syscall(SYS_openat, AT_FDCWD, (long)path, flags, mode, 0, 0);
     }
     if (t_in_shim > 0 || !maybe_termux_path(path)) {
         return nm ? fn(path, flags, mode) : fn(path, flags);
@@ -599,7 +653,7 @@ EXPORT int openat(int dirfd, const char *path, int flags, ...) {
     }
     fn_openat_t fn = real_openat();
     if (__builtin_expect(!fn, 0)) {
-        return (int)syscall(SYS_openat, dirfd, path, flags, mode);
+        return (int)raw_syscall(SYS_openat, dirfd, (long)path, flags, mode, 0, 0);
     }
     if (t_in_shim > 0 || !maybe_termux_path(path)) {
         return nm ? fn(dirfd, path, flags, mode) : fn(dirfd, path, flags);
@@ -900,7 +954,7 @@ EXPORT int glob(const char *pattern, int flags, int (*errfunc)(const char *, int
 
 EXPORT int stat(const char *path, struct stat *st) {
     fn_stat_t fn = real_stat();
-    if (!fn) return (int)syscall(SYS_newfstatat, AT_FDCWD, path, st, 0);
+    if (!fn) return (int)raw_syscall(SYS_newfstatat, AT_FDCWD, (long)path, (long)st, 0, 0, 0);
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(path, st);
     char buf[PATH_MAX];
     return fn(tr_path(path, buf, sizeof(buf)), st);
@@ -916,7 +970,7 @@ EXPORT int stat64(const char *path, struct stat64 *st) {
 
 EXPORT int lstat(const char *path, struct stat *st) {
     fn_lstat_t fn = real_lstat();
-    if (!fn) return (int)syscall(SYS_newfstatat, AT_FDCWD, path, st, AT_SYMLINK_NOFOLLOW);
+    if (!fn) return (int)raw_syscall(SYS_newfstatat, AT_FDCWD, (long)path, (long)st, AT_SYMLINK_NOFOLLOW, 0, 0);
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(path, st);
     char buf[PATH_MAX];
     return fn(tr_path(path, buf, sizeof(buf)), st);
@@ -932,7 +986,7 @@ EXPORT int lstat64(const char *path, struct stat64 *st) {
 
 EXPORT int fstatat(int dirfd, const char *path, struct stat *st, int flags) {
     fn_fstatat_t fn = real_fstatat();
-    if (!fn) return (int)syscall(SYS_newfstatat, dirfd, path, st, flags);
+    if (!fn) return (int)raw_syscall(SYS_newfstatat, dirfd, (long)path, (long)st, flags, 0, 0);
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, st, flags);
     char buf[PATH_MAX];
     return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), st, flags);
@@ -1005,7 +1059,7 @@ static ssize_t rewrite_readlink_out(ssize_t r, char *out, size_t bufsiz) {
 
 EXPORT ssize_t readlink(const char *path, char *out, size_t bufsiz) {
     fn_readlink_t fn = real_readlink();
-    if (!fn) return (ssize_t)syscall(SYS_readlinkat, AT_FDCWD, path, out, bufsiz);
+    if (!fn) return (ssize_t)raw_syscall(SYS_readlinkat, AT_FDCWD, (long)path, (long)out, (long)bufsiz, 0, 0);
     if (t_in_shim > 0) return fn(path, out, bufsiz);
     char buf[PATH_MAX];
     ssize_t r = fn(tr_path(path, buf, sizeof(buf)), out, bufsiz);
@@ -1014,7 +1068,7 @@ EXPORT ssize_t readlink(const char *path, char *out, size_t bufsiz) {
 
 EXPORT ssize_t readlinkat(int dirfd, const char *path, char *out, size_t bufsiz) {
     fn_readlinkat_t fn = real_readlinkat();
-    if (!fn) return (ssize_t)syscall(SYS_readlinkat, dirfd, path, out, bufsiz);
+    if (!fn) return (ssize_t)raw_syscall(SYS_readlinkat, dirfd, (long)path, (long)out, (long)bufsiz, 0, 0);
     if (t_in_shim > 0) return fn(dirfd, path, out, bufsiz);
     char buf[PATH_MAX];
     ssize_t r = fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), out, bufsiz);
@@ -1280,7 +1334,7 @@ EXPORT int lutimes(const char *path, const struct timeval times[2]) {
 
 EXPORT int access(const char *path, int mode) {
     fn_access_t fn = real_access();
-    if (!fn) return (int)syscall(SYS_faccessat, AT_FDCWD, path, mode, 0);
+    if (!fn) return (int)raw_syscall(SYS_faccessat, AT_FDCWD, (long)path, mode, 0, 0, 0);
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(path, mode);
     char buf[PATH_MAX];
     return fn(tr_path(path, buf, sizeof(buf)), mode);
@@ -1288,7 +1342,7 @@ EXPORT int access(const char *path, int mode) {
 
 EXPORT int faccessat(int dirfd, const char *path, int mode, int flags) {
     fn_faccessat_t fn = real_faccessat();
-    if (!fn) return (int)syscall(SYS_faccessat, dirfd, path, mode, flags);
+    if (!fn) return (int)raw_syscall(SYS_faccessat, dirfd, (long)path, mode, flags, 0, 0);
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, mode, flags);
     char buf[PATH_MAX];
     return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), mode, flags);
@@ -1966,4 +2020,246 @@ EXPORT FILE *popen(const char *command, const char *type) {
     fn_popen_t fn = real_popen();
     if (!fn) { errno = ENOSYS; return NULL; }
     return fn(command, type);
+}
+
+/* --- K. Generic syscall() interceptor (Zig/Bun/Rust/Go direct libc syscall() callers) --- */
+
+EXPORT long syscall(long number, ...) {
+    va_list ap;
+    va_start(ap, number);
+    long a1 = va_arg(ap, long);
+    long a2 = va_arg(ap, long);
+    long a3 = va_arg(ap, long);
+    long a4 = va_arg(ap, long);
+    long a5 = va_arg(ap, long);
+    long a6 = va_arg(ap, long);
+    va_end(ap);
+
+    /* Never touch TLS (t_in_shim) or dlsym here: bionic emutls/pthread/dlsym can invoke syscall(). */
+    if (__builtin_expect(atomic_load_explicit(&g_cfg_state, memory_order_acquire) != 2, 0)) {
+        return direct_syscall(number, a1, a2, a3, a4, a5, a6);
+    }
+
+    switch (number) {
+#ifdef SYS_statx
+        case SYS_statx:
+#endif
+#ifdef SYS_openat
+        case SYS_openat:
+#endif
+#ifdef SYS_newfstatat
+        case SYS_newfstatat:
+#endif
+#ifdef SYS_fstatat64
+        case SYS_fstatat64:
+#endif
+#ifdef SYS_faccessat
+        case SYS_faccessat:
+#endif
+#ifdef SYS_faccessat2
+        case SYS_faccessat2:
+#endif
+#ifdef SYS_mkdirat
+        case SYS_mkdirat:
+#endif
+#ifdef SYS_unlinkat
+        case SYS_unlinkat:
+#endif
+#ifdef SYS_fchmodat
+        case SYS_fchmodat:
+#endif
+#ifdef SYS_fchmodat2
+        case SYS_fchmodat2:
+#endif
+#ifdef SYS_fchownat
+        case SYS_fchownat:
+#endif
+#ifdef SYS_utimensat
+        case SYS_utimensat:
+#endif
+#ifdef SYS_mknodat
+        case SYS_mknodat:
+#endif
+#ifdef SYS_futimesat
+        case SYS_futimesat:
+#endif
+        {
+            const char *p = (const char *)a2;
+            if (!maybe_termux_path(p)) return direct_syscall(number, a1, a2, a3, a4, a5, a6);
+            char buf[PATH_MAX];
+            const char *tp = tr_path_at((int)a1, p, buf, sizeof(buf));
+            return direct_syscall(number, a1, (long)tp, a3, a4, a5, a6);
+        }
+
+#ifdef SYS_readlinkat
+        case SYS_readlinkat: {
+            const char *p = (const char *)a2;
+            char buf[PATH_MAX];
+            const char *tp = maybe_termux_path(p) ? tr_path_at((int)a1, p, buf, sizeof(buf)) : p;
+            long r = direct_syscall(number, a1, (long)tp, a3, a4, a5, a6);
+            if (r > 0) r = (long)rewrite_readlink_out((ssize_t)r, (char *)a3, (size_t)a4);
+            return r;
+        }
+#endif
+
+#ifdef SYS_symlinkat
+        case SYS_symlinkat: {
+            const char *tgt = (const char *)a1;
+            const char *lnk = (const char *)a3;
+            char b1[PATH_MAX], b2[PATH_MAX];
+            const char *t1 = maybe_termux_path(tgt) ? tr_path(tgt, b1, sizeof(b1)) : tgt;
+            const char *t2 = maybe_termux_path(lnk) ? tr_path_at((int)a2, lnk, b2, sizeof(b2)) : lnk;
+            return direct_syscall(number, (long)t1, a2, (long)t2, a4, a5, a6);
+        }
+#endif
+
+#ifdef SYS_renameat
+        case SYS_renameat:
+#endif
+#ifdef SYS_renameat2
+        case SYS_renameat2:
+#endif
+#ifdef SYS_linkat
+        case SYS_linkat:
+#endif
+        {
+            const char *p1 = (const char *)a2;
+            const char *p2 = (const char *)a4;
+            char b1[PATH_MAX], b2[PATH_MAX];
+            const char *t1 = maybe_termux_path(p1) ? tr_path_at((int)a1, p1, b1, sizeof(b1)) : p1;
+            const char *t2 = maybe_termux_path(p2) ? tr_path_at((int)a3, p2, b2, sizeof(b2)) : p2;
+            return direct_syscall(number, a1, (long)t1, a3, (long)t2, a5, a6);
+        }
+
+#ifdef SYS_open
+        case SYS_open:
+#endif
+#ifdef SYS_stat
+        case SYS_stat:
+#endif
+#ifdef SYS_lstat
+        case SYS_lstat:
+#endif
+#ifdef SYS_stat64
+        case SYS_stat64:
+#endif
+#ifdef SYS_lstat64
+        case SYS_lstat64:
+#endif
+#ifdef SYS_access
+        case SYS_access:
+#endif
+#ifdef SYS_mkdir
+        case SYS_mkdir:
+#endif
+#ifdef SYS_rmdir
+        case SYS_rmdir:
+#endif
+#ifdef SYS_unlink
+        case SYS_unlink:
+#endif
+#ifdef SYS_chmod
+        case SYS_chmod:
+#endif
+#ifdef SYS_chown
+        case SYS_chown:
+#endif
+#ifdef SYS_lchown
+        case SYS_lchown:
+#endif
+#ifdef SYS_chdir
+        case SYS_chdir:
+#endif
+#ifdef SYS_chroot
+        case SYS_chroot:
+#endif
+#ifdef SYS_statfs
+        case SYS_statfs:
+#endif
+#ifdef SYS_statfs64
+        case SYS_statfs64:
+#endif
+#ifdef SYS_truncate
+        case SYS_truncate:
+#endif
+#ifdef SYS_truncate64
+        case SYS_truncate64:
+#endif
+#ifdef SYS_mknod
+        case SYS_mknod:
+#endif
+#ifdef SYS_creat
+        case SYS_creat:
+#endif
+#ifdef SYS_utime
+        case SYS_utime:
+#endif
+#ifdef SYS_utimes
+        case SYS_utimes:
+#endif
+        {
+            const char *p = (const char *)a1;
+            if (!maybe_termux_path(p)) return direct_syscall(number, a1, a2, a3, a4, a5, a6);
+            char buf[PATH_MAX];
+            const char *tp = tr_path(p, buf, sizeof(buf));
+            return direct_syscall(number, (long)tp, a2, a3, a4, a5, a6);
+        }
+
+#ifdef SYS_symlink
+        case SYS_symlink:
+#endif
+#ifdef SYS_link
+        case SYS_link:
+#endif
+#ifdef SYS_rename
+        case SYS_rename:
+#endif
+        {
+            const char *p1 = (const char *)a1;
+            const char *p2 = (const char *)a2;
+            char b1[PATH_MAX], b2[PATH_MAX];
+            const char *t1 = maybe_termux_path(p1) ? tr_path(p1, b1, sizeof(b1)) : p1;
+            const char *t2 = maybe_termux_path(p2) ? tr_path(p2, b2, sizeof(b2)) : p2;
+            return direct_syscall(number, (long)t1, (long)t2, a3, a4, a5, a6);
+        }
+
+#ifdef SYS_inotify_add_watch
+        case SYS_inotify_add_watch: {
+            const char *p = (const char *)a2;
+            if (!maybe_termux_path(p)) return direct_syscall(number, a1, a2, a3, a4, a5, a6);
+            char buf[PATH_MAX];
+            const char *tp = tr_path(p, buf, sizeof(buf));
+            return direct_syscall(number, a1, (long)tp, a3, a4, a5, a6);
+        }
+#endif
+
+#ifdef SYS_readlink
+        case SYS_readlink: {
+            const char *p = (const char *)a1;
+            char buf[PATH_MAX];
+            const char *tp = maybe_termux_path(p) ? tr_path(p, buf, sizeof(buf)) : p;
+            long r = direct_syscall(number, (long)tp, a2, a3, a4, a5, a6);
+            if (r > 0) r = (long)rewrite_readlink_out((ssize_t)r, (char *)a2, (size_t)a3);
+            return r;
+        }
+#endif
+
+#ifdef SYS_execve
+        case SYS_execve:
+            return (long)execve((const char *)a1, (char *const *)a2, (char *const *)a3);
+#endif
+
+#ifdef SYS_execveat
+        case SYS_execveat: {
+            const char *p = (const char *)a2;
+            if (!maybe_termux_path(p)) return direct_syscall(number, a1, a2, a3, a4, a5, a6);
+            char buf[PATH_MAX];
+            const char *tp = tr_path_at((int)a1, p, buf, sizeof(buf));
+            return direct_syscall(number, a1, (long)tp, a3, a4, a5, a6);
+        }
+#endif
+
+        default:
+            return direct_syscall(number, a1, a2, a3, a4, a5, a6);
+    }
 }

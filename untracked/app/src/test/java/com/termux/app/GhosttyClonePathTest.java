@@ -110,6 +110,8 @@ public class GhosttyClonePathTest {
         TermuxShellEnvironment.applyCloneEnvironment(env, PREFIX);
         assertEquals(PREFIX + "/lib", env.get("LD_LIBRARY_PATH"));
         assertEquals(PREFIX + "/bin/bash", env.get("SHELL"));
+        assertEquals(PREFIX, env.get("TERMUX__PREFIX"));
+        assertEquals(HOME, env.get("TERMUX__HOME"));
         assertEquals(null, env.get("LD_PRELOAD"));
         assertEquals(null, env.get("GHOSTTY_COMPAT_SO"));
         assertEquals(PREFIX + "/etc/apt/apt.conf", env.get("APT_CONFIG"));
@@ -208,12 +210,14 @@ public class GhosttyClonePathTest {
         assertTrue(TermuxInstaller.needsTermuxEnvRefresh("", COMPAT_V1));
         assertTrue(TermuxInstaller.needsTermuxEnvRefresh(
             "LD_PRELOAD=" + COMPAT_V1 + "\nGHOSTTY_COMPAT_SO=" + COMPAT_V1 + "\n", COMPAT_V1));
-        String v1Env = "SHELL=" + PREFIX + "/bin/bash\nLD_PRELOAD=\"" + COMPAT_V1 + "\"\nGHOSTTY_COMPAT_SO=\"" + COMPAT_V1 + "\"\n";
+        String v1Env = "SHELL=" + PREFIX + "/bin/bash\nTERMUX__PREFIX=" + PREFIX + "\nLD_PRELOAD=\"" + COMPAT_V1 + "\"\nGHOSTTY_COMPAT_SO=\"" + COMPAT_V1 + "\"\n";
         assertFalse(TermuxInstaller.needsTermuxEnvRefresh(v1Env, COMPAT_V1));
         assertTrue(TermuxInstaller.needsTermuxEnvRefresh(v1Env, COMPAT_V2));
-        String singleQuoted = "SHELL='" + PREFIX + "/bin/bash'\nLD_PRELOAD='" + COMPAT_V2 + "'\nGHOSTTY_COMPAT_SO='" + COMPAT_V2 + "'\n";
+        assertTrue(TermuxInstaller.needsTermuxEnvRefresh(
+            "SHELL=" + PREFIX + "/bin/bash\nLD_PRELOAD=\"" + COMPAT_V1 + "\"\nGHOSTTY_COMPAT_SO=\"" + COMPAT_V1 + "\"\n", COMPAT_V1));
+        String singleQuoted = "SHELL='" + PREFIX + "/bin/bash'\nTERMUX__PREFIX='" + PREFIX + "'\nLD_PRELOAD='" + COMPAT_V2 + "'\nGHOSTTY_COMPAT_SO='" + COMPAT_V2 + "'\n";
         assertFalse(TermuxInstaller.needsTermuxEnvRefresh(singleQuoted, COMPAT_V2));
-        assertFalse(TermuxInstaller.needsTermuxEnvRefresh("SHELL=" + PREFIX + "/bin/bash\n", null));
+        assertFalse(TermuxInstaller.needsTermuxEnvRefresh("SHELL=" + PREFIX + "/bin/bash\nTERMUX__PREFIX=" + PREFIX + "\n", null));
     }
 
     @Test
