@@ -1164,7 +1164,8 @@ EXPORT int fchownat(int dirfd, const char *path, uid_t owner, gid_t group, int f
 EXPORT int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags) {
     fn_utimensat_t fn = real_utimensat();
     if (!fn) { errno = ENOSYS; return -1; }
-    if (!path || t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, times, flags);
+    const char * volatile vp = path;
+    if (!vp || t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, times, flags);
     char buf[PATH_MAX];
     return fn(dirfd, tr_path(path, buf, sizeof(buf)), times, flags);
 }
@@ -1188,7 +1189,8 @@ EXPORT int utimes(const char *path, const struct timeval times[2]) {
 EXPORT int futimesat(int dirfd, const char *path, const struct timeval times[2]) {
     fn_futimesat_t fn = real_futimesat();
     if (!fn) { errno = ENOSYS; return -1; }
-    if (!path || t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, times);
+    const char * volatile vp = path;
+    if (!vp || t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, times);
     char buf[PATH_MAX];
     return fn(dirfd, tr_path(path, buf, sizeof(buf)), times);
 }
