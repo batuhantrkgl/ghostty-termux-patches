@@ -18,6 +18,8 @@ public class GhosttyClonePathTest {
     private static final String CACHE = "/data/data/" + PKG + "/cache";
     private static final String DPKG_V1 = "/data/app/~~old==/com.batuhantrkgl.ghostty-1==/lib/arm64/libdpkg-ghostty.so";
     private static final String DPKG_V2 = "/data/app/~~new==/com.batuhantrkgl.ghostty-2==/lib/arm64/libdpkg-ghostty.so";
+    private static final String COMPAT_V1 = "/data/app/~~old==/com.batuhantrkgl.ghostty-1==/lib/arm64/libghostty-compat.so";
+    private static final String COMPAT_V2 = "/data/app/~~new==/com.batuhantrkgl.ghostty-2==/lib/arm64/libghostty-compat.so";
 
     @Test
     public void rewriteCloneTargetPath_rewritesUsrHomeAndCache() {
@@ -107,6 +109,9 @@ public class GhosttyClonePathTest {
         HashMap<String, String> env = new HashMap<>();
         TermuxShellEnvironment.applyCloneEnvironment(env, PREFIX);
         assertEquals(PREFIX + "/lib", env.get("LD_LIBRARY_PATH"));
+        assertEquals(PREFIX + "/bin/bash", env.get("SHELL"));
+        assertEquals(null, env.get("LD_PRELOAD"));
+        assertEquals(null, env.get("GHOSTTY_COMPAT_SO"));
         assertEquals(PREFIX + "/etc/apt/apt.conf", env.get("APT_CONFIG"));
         assertEquals(PREFIX + "/etc/tls/cert.pem", env.get("SSL_CERT_FILE"));
         assertEquals(PREFIX + "/etc/tls/cert.pem", env.get("CURL_CA_BUNDLE"));
@@ -122,5 +127,53 @@ public class GhosttyClonePathTest {
         assertEquals(PREFIX + "/libexec/git-core", env.get("GIT_EXEC_PATH"));
         assertEquals(PREFIX + "/share/git-core/templates", env.get("GIT_TEMPLATE_DIR"));
         assertEquals(PREFIX + "/lib/pkgconfig:" + PREFIX + "/share/pkgconfig", env.get("PKG_CONFIG_PATH"));
+    }
+
+    @Test
+    public void applyCloneEnvironment_withCompatSoSetsPreloadAndShell() {
+        HashMap<String, String> env = new HashMap<>();
+        TermuxShellEnvironment.applyCloneEnvironment(env, PREFIX, COMPAT_V1);
+        assertEquals(PREFIX + "/bin/bash", env.get("SHELL"));
+        assertEquals(COMPAT_V1, env.get("LD_PRELOAD"));
+        assertEquals(COMPAT_V1, env.get("GHOSTTY_COMPAT_SO"));
+    }
+
+    @Test
+    public void buildAmShimScript_rewritesMainAppTargetsOnly() {
+        String script = TermuxInstaller.buildAmShimScript(PKG, PREFIX);
+        assertTrue(script.contains(TermuxInstaller.GHOSTTY_AM_SHIM_MARKER));
+        assertTrue(script.contains("PKG='" + PKG + "'"));
+        assertTrue(script.contains("unset LD_LIBRARY_PATH LD_PRELOAD"));
+        assertTrue(script.contains("exec /system/bin/app_process -Xnoimage-dex2oat / com.termux.termuxam.Am \"$@\""));
+        assertTrue(script.contains("com.termux.app.*"));
+        assertTrue(script.contains("com.termux.service_*"));
+        assertFalse(script.contains("com.termux.api"));
+    }
+
+    @Test
+    public void needsTermuxEnvRefresh_detectsMissingShellAndNativeDirRotation() {
+        assertTrue(TermuxInstaller.needsTermuxEnvRefresh(null, COMPAT_V1));
+        assertTrue(TermuxInstaller.needsTermuxEnvRefresh("", COMPAT_V1));
+        assertTrue(TermuxInstaller.needsTermuxEnvRefresh(
+            "LD_PRELOAD=" + COMPAT_V1 + "\nGHOSTTY_COMPAT_SO=" + COMPAT_V1 + "\n", COMPAT_V1));
+        String v1Env = "SHELL=" + PREFIX + "/bin/bash\nLD_PRELOAD=\"" + COMPAT_V1 + "\"\nGHOSTTY_COMPAT_SO=\"" + COMPAT_V1 + "\"\n";
+        assertFalse(TermuxInstaller.needsTermuxEnvRefresh(v1Env, COMPAT_V1));
+        assertTrue(TermuxInstaller.needsTermuxEnvRefresh(v1Env, COMPAT_V2));
+        String singleQuoted = "SHELL='" + PREFIX + "/bin/bash'\nLD_PRELOAD='" + COMPAT_V2 + "'\nGHOSTTY_COMPAT_SO='" + COMPAT_V2 + "'\n";
+        assertFalse(TermuxInstaller.needsTermuxEnvRefresh(singleQuoted, COMPAT_V2));
+        assertFalse(TermuxInstaller.needsTermuxEnvRefresh("SHELL=" + PREFIX + "/bin/bash\n", null));
+    }
+
+    @Test
+    public void setupShellCommandArguments_rewritesComTermuxShebang() throws Exception {
+        java.io.File tmp = java.io.File.createTempFile("ghostty-shebang-", ".sh");
+        tmp.deleteOnExit();
+        java.nio.file.Files.write(tmp.toPath(),
+            "#!/data/data/com.termux/files/usr/bin/sh\necho hi\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String[] args = com.termux.shared.termux.shell.TermuxShellUtils.setupShellCommandArguments(
+            tmp.getAbsolutePath(), new String[]{"--flag"});
+        assertEquals(com.termux.shared.termux.TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/sh", args[0]);
+        assertEquals(tmp.getAbsolutePath(), args[1]);
+        assertEquals("--flag", args[2]);
     }
 }

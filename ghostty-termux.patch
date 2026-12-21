@@ -220,7 +220,7 @@ index 0c9f741..a02adab 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..9b70716 100644
+index b141499..82f1ac2 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -255,7 +255,7 @@ index b141499..9b70716 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,46 @@ final class TermuxInstaller {
+@@ -107,6 +116,47 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -273,14 +273,7 @@ index b141499..9b70716 100644
 +                    File aptConf = new File(TERMUX_PREFIX_DIR_PATH, "etc/apt/apt.conf");
 +                    String dpkgGhostty = new File(activity.getApplicationInfo().nativeLibraryDir, "libdpkg-ghostty.so").getAbsolutePath();
 +                    String expectedDpkg = new File(dpkgGhostty).canExecute() ? dpkgGhostty : null;
-+                    String existingConf = null;
-+                    if (aptConf.isFile()) {
-+                        try {
-+                            existingConf = new String(java.nio.file.Files.readAllBytes(aptConf.toPath()), StandardCharsets.UTF_8);
-+                        } catch (Exception ignored) {
-+                            existingConf = null;
-+                        }
-+                    }
++                    String existingConf = readUtf8FileOrNull(aptConf);
 +                    String binDpkgTarget = null;
 +                    try {
 +                        File binDpkg = new File(TERMUX_PREFIX_DIR_PATH, "bin/dpkg");
@@ -290,19 +283,27 @@ index b141499..9b70716 100644
 +                    } catch (Exception ignored) {
 +                        binDpkgTarget = null;
 +                    }
++                    LogSink loggerSink = line -> Logger.logInfo(LOG_TAG, line);
++                    boolean repaired = false;
 +                    if (needsCloneAptRepair(existingConf, expectedDpkg, binDpkgTarget)) {
-+                        LogSink loggerSink = line -> Logger.logInfo(LOG_TAG, line);
 +                        generateCloneAptConfig(activity, loggerSink);
 +                        patchClonePrefixReferences(loggerSink);
++                        repaired = true;
++                    }
++                    File compatSo = new File(activity.getApplicationInfo().nativeLibraryDir, "libghostty-compat.so");
++                    String expectedCompatSo = compatSo.exists() ? compatSo.getAbsolutePath() : null;
++                    String existingEnv = readUtf8FileOrNull(new File(TermuxConstants.TERMUX_ENV_FILE_PATH));
++                    if (repaired || needsTermuxEnvRefresh(existingEnv, expectedCompatSo)) {
 +                        TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                    }
++                    ensureCloneAmShim(new File(TERMUX_PREFIX_DIR_PATH), TermuxConstants.TERMUX_PACKAGE_NAME, loggerSink);
 +                    // Also repair any bootstrap symlinks still pointing to /data/data/com.termux/ (e.g. trusted.gpg.d/*.gpg).
-+                    rewriteCloneSymlinksIfNeeded(new File(TERMUX_PREFIX_DIR_PATH), line -> Logger.logInfo(LOG_TAG, line));
++                    rewriteCloneSymlinksIfNeeded(new File(TERMUX_PREFIX_DIR_PATH), loggerSink);
 +                }
                  whenDone.run();
                  return;
              }
-@@ -114,129 +163,346 @@ final class TermuxInstaller {
+@@ -114,129 +164,464 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -514,12 +515,9 @@ index b141499..9b70716 100644
 +                    ensurePrivateDir(new File(TERMUX_PREFIX_DIR_PATH, "var/run"));
 +                    generateCloneAptConfig(activity, sink);
 +                    patchClonePrefixReferences(sink);
++                    ensureCloneAmShim(new File(TERMUX_PREFIX_DIR_PATH), TermuxConstants.TERMUX_PACKAGE_NAME, sink);
 +                }
- 
--                    if (symlinks.isEmpty())
--                        throw new RuntimeException("No SYMLINKS.txt encountered");
--                    for (Pair<String, String> symlink : symlinks) {
--                        Os.symlink(symlink.first, symlink.second);
++
 +                Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 +                sink.log("Writing shell environment...");
 +
@@ -536,7 +534,11 @@ index b141499..9b70716 100644
 +            }
 +        }, "TermuxBootstrapInstaller").start();
 +    }
-+
+ 
+-                    if (symlinks.isEmpty())
+-                        throw new RuntimeException("No SYMLINKS.txt encountered");
+-                    for (Pair<String, String> symlink : symlinks) {
+-                        Os.symlink(symlink.first, symlink.second);
 +    private static void generateCloneAptConfig(@NonNull Activity activity, @NonNull LogSink sink) {
 +        try {
 +            File aptDir = new File(TERMUX_PREFIX_DIR_PATH, "etc/apt");
@@ -556,11 +558,11 @@ index b141499..9b70716 100644
 +                    File binDpkgOrig = new File(prefix, "bin/dpkg.orig");
 +                    if (binDpkg.exists() && !java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) && !binDpkgOrig.exists()) {
 +                        binDpkg.renameTo(binDpkgOrig);
-                     }
++                    }
 +                    if (!java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) || !dpkgGhostty.equals(Os.readlink(binDpkg.getAbsolutePath()))) {
 +                        binDpkg.delete();
 +                        Os.symlink(dpkgGhostty, binDpkg.getAbsolutePath());
-+                    }
+                     }
 +                } catch (Exception e) {
 +                    sink.log("[WARN] Failed linking bin/dpkg to libdpkg-ghostty.so: " + e.getMessage());
 +                }
@@ -619,11 +621,11 @@ index b141499..9b70716 100644
 +                    boolean wasExec = file.canExecute();
 +                    try (FileOutputStream out = new FileOutputStream(file)) {
 +                        out.write(updated.getBytes(StandardCharsets.UTF_8));
-                     }
++                    }
 +                    if (wasExec) {
 +                        //noinspection OctalInteger
 +                        Os.chmod(file.getAbsolutePath(), 0700);
-+                    }
+                     }
 +                    patched++;
 +                }
 +            } catch (Exception e) {
@@ -634,6 +636,136 @@ index b141499..9b70716 100644
 +    }
  
 -                    Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
++    @Nullable
++    private static String readUtf8FileOrNull(@NonNull File file) {
++        if (!file.isFile()) return null;
++        try {
++            return new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
++        } catch (Exception ignored) {
++            return null;
++        }
++    }
+ 
+-                    // Recreate env file since termux prefix was wiped earlier
+-                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
++    static final String GHOSTTY_AM_SHIM_MARKER = "# GHOSTTY_AM_SHIM";
++
++    static String buildAmShimScript(@NonNull String pkgName, @NonNull String prefix) {
++        String safePkg = pkgName.replace("'", "");
++        String safePrefix = prefix.replace("'", "");
++        return "#!" + safePrefix + "/bin/sh\n" +
++            GHOSTTY_AM_SHIM_MARKER + "\n" +
++            "PKG='" + safePkg + "'\n" +
++            "AM_PREFIX=\"${PREFIX:-" + safePrefix + "}\"\n" +
++            "AM_APK_PATH=\"$AM_PREFIX/libexec/termux-am/am.apk\"\n" +
++            "\n" +
++            "if [ \"${1:-}\" = \"--version\" ]; then\n" +
++            "    echo \"0.8.0-ghostty\"\n" +
++            "    exit 0\n" +
++            "fi\n" +
++            "\n" +
++            "i=0\n" +
++            "n=$#\n" +
++            "while [ \"$i\" -lt \"$n\" ]; do\n" +
++            "    arg=\"$1\"\n" +
++            "    shift\n" +
++            "    case \"$arg\" in\n" +
++            "        com.termux)\n" +
++            "            arg=\"$PKG\" ;;\n" +
++            "        com.termux/*)\n" +
++            "            arg=\"$PKG/${arg#com.termux/}\" ;;\n" +
++            "        com.termux.app.*|com.termux.service_*|com.termux.execute.*|com.termux.file|com.termux.file:*|com.termux.files|com.termux.files:*|com.termux.permission.*|com.termux.RUN_COMMAND*)\n" +
++            "            arg=\"$PKG.${arg#com.termux.}\" ;;\n" +
++            "        content://com.termux.files/*)\n" +
++            "            arg=\"content://$PKG.files/${arg#content://com.termux.files/}\" ;;\n" +
++            "    esac\n" +
++            "    set -- \"$@\" \"$arg\"\n" +
++            "    i=$((i + 1))\n" +
++            "done\n" +
++            "\n" +
++            "if [ -w \"$AM_APK_PATH\" ]; then\n" +
++            "    user=\"$(id -u)\"\n" +
++            "    if [ \"$user\" != \"0\" ] && [ \"$user\" != \"1000\" ] && [ \"$user\" != \"2000\" ]; then\n" +
++            "        chmod 0400 \"$AM_APK_PATH\" || exit $?\n" +
++            "    fi\n" +
++            "fi\n" +
++            "\n" +
++            "export CLASSPATH=\"$AM_APK_PATH\"\n" +
++            "unset LD_LIBRARY_PATH LD_PRELOAD\n" +
++            "exec /system/bin/app_process -Xnoimage-dex2oat / com.termux.termuxam.Am \"$@\"\n";
++    }
+ 
+-                    activity.runOnUiThread(whenDone);
++    static void ensureCloneAmShim(@NonNull File prefixDir, @NonNull String pkgName, @NonNull LogSink sink) {
++        if ("com.termux".equals(pkgName) || !prefixDir.isDirectory()) return;
++        File amApk = new File(prefixDir, "libexec/termux-am/am.apk");
++        File binAm = new File(prefixDir, "bin/am");
++        if (!amApk.isFile() && !binAm.exists()) return;
++        try {
++            File binDir = binAm.getParentFile();
++            if (binDir != null && !binDir.exists()) binDir.mkdirs();
++            String expected = buildAmShimScript(pkgName, prefixDir.getAbsolutePath());
++            String current = readUtf8FileOrNull(binAm);
++            if (expected.equals(current)) return;
++
++            File binAmOrig = new File(prefixDir, "bin/am.orig");
++            if (binAm.exists() && (current == null || !current.contains(GHOSTTY_AM_SHIM_MARKER)) && !binAmOrig.exists()) {
++                binAm.renameTo(binAmOrig);
++            }
++            try (FileOutputStream out = new FileOutputStream(binAm)) {
++                out.write(expected.getBytes(StandardCharsets.UTF_8));
++            }
++            //noinspection OctalInteger
++            Os.chmod(binAm.getAbsolutePath(), 0700);
++            sink.log("Installed clone bin/am IPC shim for " + pkgName);
++        } catch (Exception e) {
++            sink.log("[WARN] Failed installing bin/am shim: " + e.getMessage());
++        }
++    }
+ 
+-                } catch (final Exception e) {
+-                    showBootstrapErrorDialog(activity, whenDone, Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
++    static boolean needsTermuxEnvRefresh(@Nullable String existingEnv, @Nullable String expectedCompatSo) {
++        if (existingEnv == null || existingEnv.isEmpty()) return true;
++        if (!hasEnvKey(existingEnv, "SHELL")) return true;
++        if (expectedCompatSo != null && !expectedCompatSo.isEmpty()) {
++            if (!expectedCompatSo.equals(readEnvValue(existingEnv, "LD_PRELOAD"))) return true;
++            if (!expectedCompatSo.equals(readEnvValue(existingEnv, "GHOSTTY_COMPAT_SO"))) return true;
++        }
++        return false;
++    }
+ 
+-                } finally {
+-                    activity.runOnUiThread(() -> {
+-                        try {
+-                            progress.dismiss();
+-                        } catch (RuntimeException e) {
+-                            // Activity already dismissed - ignore.
+-                        }
+-                    });
++    private static boolean hasEnvKey(@NonNull String envContent, @NonNull String key) {
++        return readEnvValue(envContent, key) != null;
++    }
++
++    @Nullable
++    private static String readEnvValue(@NonNull String envContent, @NonNull String key) {
++        String prefix = key + "=";
++        for (String line : envContent.split("\n")) {
++            String trimmed = line.trim();
++            if (trimmed.startsWith("export ")) {
++                trimmed = trimmed.substring("export ".length()).trim();
++            }
++            if (!trimmed.startsWith(prefix)) continue;
++            String val = trimmed.substring(prefix.length());
++            if (val.length() >= 2 &&
++                ((val.startsWith("\"") && val.endsWith("\"")) || (val.startsWith("'") && val.endsWith("'")))) {
++                val = val.substring(1, val.length() - 1);
++            }
++            return val;
++        }
++        return null;
++    }
++
 +    private static void ensurePrivateDir(@NonNull File dir) {
 +        if (!dir.exists()) dir.mkdirs();
 +        try {
@@ -663,9 +795,7 @@ index b141499..9b70716 100644
 +            "Acquire::https::CaInfo \"" + prefix + "/etc/tls/cert.pem\";\n" +
 +            "DPkg::Options { \"--root=" + prefix + "\"; \"--admindir=" + prefix + "/var/lib/dpkg\"; \"--force-architecture\"; };\n";
 +    }
- 
--                    // Recreate env file since termux prefix was wiped earlier
--                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
++
 +    static boolean needsCloneAptRepair(@androidx.annotation.Nullable String existingAptConf,
 +                                       @androidx.annotation.Nullable String currentDpkgBin,
 +                                       @androidx.annotation.Nullable String binDpkgLinkTarget) {
@@ -678,8 +808,7 @@ index b141499..9b70716 100644
 +        }
 +        return false;
 +    }
- 
--                    activity.runOnUiThread(whenDone);
++
 +    static String rewriteCloneTargetPath(@NonNull String target) {
 +        return rewriteCloneTargetPath(
 +            target,
@@ -688,9 +817,7 @@ index b141499..9b70716 100644
 +            TermuxConstants.TERMUX_HOME_DIR_PATH,
 +            TermuxConstants.TERMUX_INTERNAL_PRIVATE_APP_DATA_DIR_PATH + "/cache");
 +    }
- 
--                } catch (final Exception e) {
--                    showBootstrapErrorDialog(activity, whenDone, Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
++
 +    static String rewriteCloneTargetPath(@NonNull String target,
 +                                         @NonNull String packageName,
 +                                         @NonNull String prefixPath,
@@ -704,15 +831,7 @@ index b141499..9b70716 100644
 +            .replace("/data/data/com.termux/files/home", homePath)
 +            .replace("/data/data/com.termux/cache", cachePath);
 +    }
- 
--                } finally {
--                    activity.runOnUiThread(() -> {
--                        try {
--                            progress.dismiss();
--                        } catch (RuntimeException e) {
--                            // Activity already dismissed - ignore.
--                        }
--                    });
++
 +    private static void rewriteCloneSymlinksIfNeeded(@NonNull File root, @NonNull LogSink sink) {
 +        if ("com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME) || !root.isDirectory()) return;
 +        // Fast check on the directories known to contain absolute com.termux symlinks.
@@ -7125,11 +7244,27 @@ index dd935f3..1fee7fe 100644
  
      /** Defines the key for extra keys style */
      public static final String KEY_EXTRA_KEYS_STYLE =  "extra-keys-style"; // Default: "extra-keys-style"
+diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/TermuxShellUtils.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/TermuxShellUtils.java
+index de56a29..9e61449 100644
+--- a/termux-shared/src/main/java/com/termux/shared/termux/shell/TermuxShellUtils.java
++++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/TermuxShellUtils.java
+@@ -54,7 +54,10 @@ public class TermuxShellUtils {
+                                 } else {
+                                     // End of shebang.
+                                     String shebangExecutable = builder.toString();
+-                                    if (shebangExecutable.startsWith("/usr") || shebangExecutable.startsWith("/bin")) {
++                                    if (shebangExecutable.startsWith("/usr")
++                                        || shebangExecutable.startsWith("/bin")
++                                        || shebangExecutable.startsWith("/data/data/com.termux/files/usr/bin/")
++                                        || shebangExecutable.startsWith("/data/user/0/com.termux/files/usr/bin/")) {
+                                         String[] parts = shebangExecutable.split("/");
+                                         String binary = parts[parts.length - 1];
+                                         interpreter = TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/" + binary;
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-index acabc47..3089b88 100644
+index acabc47..d088c3e 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java
-@@ -86,9 +86,13 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
+@@ -86,9 +86,16 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
                  environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/applets");
                  environment.put(ENV_LD_LIBRARY_PATH, TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
              } else {
@@ -7137,7 +7272,10 @@ index acabc47..3089b88 100644
                  environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH);
 -                environment.remove(ENV_LD_LIBRARY_PATH);
 +                if (!"com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME)) {
-+                    applyCloneEnvironment(environment, TermuxConstants.TERMUX_PREFIX_DIR_PATH);
++                    java.io.File compatSo = new java.io.File(
++                        currentPackageContext.getApplicationInfo().nativeLibraryDir, "libghostty-compat.so");
++                    String compatPath = compatSo.exists() ? compatSo.getAbsolutePath() : null;
++                    applyCloneEnvironment(environment, TermuxConstants.TERMUX_PREFIX_DIR_PATH, compatPath);
 +                } else {
 +                    // Termux binaries on Android 7+ rely on DT_RUNPATH, so LD_LIBRARY_PATH should be unset by default
 +                    environment.remove(ENV_LD_LIBRARY_PATH);
@@ -7145,7 +7283,7 @@ index acabc47..3089b88 100644
              }
          }
  
-@@ -96,6 +100,34 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
+@@ -96,6 +103,49 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
      }
  
  
@@ -7154,7 +7292,22 @@ index acabc47..3089b88 100644
 +     * ELF binaries hardcode {@code /data/data/com.termux/files/usr} paths.
 +     */
 +    public static void applyCloneEnvironment(@NonNull HashMap<String, String> environment, @NonNull String prefix) {
++        applyCloneEnvironment(environment, prefix, null);
++    }
++
++    /**
++     * Same as {@link #applyCloneEnvironment(HashMap, String)} and additionally enables
++     * {@code LD_PRELOAD=libghostty-compat.so} when {@code compatSoPath} is provided.
++     */
++    public static void applyCloneEnvironment(@NonNull HashMap<String, String> environment,
++                                             @NonNull String prefix,
++                                             @androidx.annotation.Nullable String compatSoPath) {
 +        environment.put(ENV_LD_LIBRARY_PATH, prefix + "/lib");
++        environment.put("SHELL", prefix + "/bin/bash");
++        if (compatSoPath != null && !compatSoPath.isEmpty()) {
++            environment.put("LD_PRELOAD", compatSoPath);
++            environment.put("GHOSTTY_COMPAT_SO", compatSoPath);
++        }
 +        environment.put("APT_CONFIG", prefix + "/etc/apt/apt.conf");
 +        String certFile = prefix + "/etc/tls/cert.pem";
 +        environment.put("SSL_CERT_FILE", certFile);
@@ -7163,7 +7316,7 @@ index acabc47..3089b88 100644
 +        String terminfoDir = prefix + "/share/terminfo";
 +        environment.put("TERMINFO", terminfoDir);
 +        environment.put("TERMINFO_DIRS", terminfoDir);
-+        // Editor & CLI runtime overrides (binaries embed /data/data/com.termux/files/usr)
++        // Belt-and-suspenders overrides for static binaries that bypass LD_PRELOAD
 +        environment.put("VIMRUNTIME", prefix + "/share/nvim/runtime");
 +        environment.put("VIM", prefix + "/share/vim");
 +        environment.put("TMUX_TMPDIR", prefix + "/var/run");
@@ -7181,7 +7334,7 @@ index acabc47..3089b88 100644
      @Override
      public String getDefaultWorkingDirectoryPath() {
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java
-index 7aa874d..b0075c8 100644
+index 7aa874d..7849560 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java
 @@ -16,6 +16,7 @@ import com.termux.shared.errors.Errno;
@@ -7203,7 +7356,7 @@ index 7aa874d..b0075c8 100644
  
          String defaultBinPath = shellEnvironmentClient.getDefaultBinPath();
          if (defaultBinPath.isEmpty())
-@@ -92,12 +97,25 @@ public class TermuxSession {
+@@ -92,12 +97,30 @@ public class TermuxSession {
  
          boolean isLoginShell = false;
          if (executionCommand.executable == null) {
@@ -7220,8 +7373,13 @@ index 7aa874d..b0075c8 100644
 +                    if (bashFile.canExecute()) {
 +                        executionCommand.executable = bashFile.getAbsolutePath();
 +                        if (executionCommand.arguments == null || executionCommand.arguments.length == 0) {
-+                            // Stock Termux bash has SYS_BASHRC="/data/data/com.termux/..." compiled in; --norc avoids Permission denied.
-+                            executionCommand.arguments = new String[]{"--norc", "-i"};
++                            File compatSo = new File(currentPackageContext.getApplicationInfo().nativeLibraryDir, "libghostty-compat.so");
++                            if (compatSo.exists()) {
++                                // libghostty-compat.so redirects SYS_BASHRC cleanly; let user bashrc/profile load normally.
++                                executionCommand.arguments = new String[]{"-i"};
++                            } else {
++                                executionCommand.arguments = new String[]{"--norc", "-i"};
++                            }
 +                        }
 +                    }
 +                } else {
@@ -7234,7 +7392,7 @@ index 7aa874d..b0075c8 100644
                      }
                  }
              }
-@@ -112,7 +130,7 @@ public class TermuxSession {
+@@ -112,7 +135,7 @@ public class TermuxSession {
                  // https://cs.android.com/android/platform/superproject/+/android-11.0.0_r3:external/mksh/src/main.c;l=41
                  // https://cs.android.com/android/platform/superproject/+/android-11.0.0_r3:external/mksh/Android.bp;l=114
                  executionCommand.executable = "/system/bin/sh";

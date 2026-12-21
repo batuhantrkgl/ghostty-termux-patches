@@ -276,8 +276,12 @@ public final class BootstrapBottomSheetDialog {
                 env.put("TERM", "xterm-256color");
                 env.put("DEBIAN_FRONTEND", "noninteractive");
                 if (!"com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME)) {
-                    env.put("LD_LIBRARY_PATH", TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
-                    env.put("APT_CONFIG", TermuxConstants.TERMUX_PREFIX_DIR_PATH + "/etc/apt/apt.conf");
+                    File compatSo = new File(mActivity.getApplicationInfo().nativeLibraryDir, "libghostty-compat.so");
+                    java.util.HashMap<String, String> cloneEnv = new java.util.HashMap<>();
+                    com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment.applyCloneEnvironment(
+                        cloneEnv, TermuxConstants.TERMUX_PREFIX_DIR_PATH,
+                        compatSo.exists() ? compatSo.getAbsolutePath() : null);
+                    env.putAll(cloneEnv);
                 }
 
                 Process process = pb.start();

@@ -43,7 +43,8 @@ public final class GhosttyNotificationHelper {
     public static final String ALERTS_CHANNEL_NAME = "Ghostty Alerts";
 
     public static final int ACCENT_COLOR = 0xFF7AA2F7; // TokyoNight blue
-    public static final String ACTION_NEW_SESSION = "com.termux.service_new_session";
+    public static final String ACTION_NEW_SESSION =
+        com.termux.shared.termux.TermuxConstants.TERMUX_PACKAGE_NAME + ".service_new_session";
 
     private static final int ALERT_NOTIFICATION_BASE_ID = 2000;
     private static final long BELL_THROTTLE_MS = 3000L;
