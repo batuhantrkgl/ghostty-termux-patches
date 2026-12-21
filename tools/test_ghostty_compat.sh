@@ -725,7 +725,16 @@ static void test_concurrency_and_vfork(void) {
     }
     int st = 0;
     CHECK(waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0, "vfork child execve");
-    OK("16-thread concurrency + vfork() child execve()");
+    /* Regression test: parent thread's t_in_shim MUST remain 0 after vfork()+execve()! */
+    char vsp[1200], vdp[1200];
+    snprintf(vsp, sizeof(vsp), "%s/tmp/after_vfork.txt", g_src_prefix);
+    snprintf(vdp, sizeof(vdp), "%s/tmp/after_vfork.txt", g_dst_prefix);
+    int vfd = open(vsp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    CHECK(vfd >= 0, "parent open after vfork()+execve()");
+    close(vfd);
+    CHECK(access(vdp, F_OK) == 0, "parent translation intact after vfork()+execve()");
+    CHECK(unlink(vsp) == 0, "parent unlink after vfork()+execve()");
+    OK("16-thread concurrency + vfork() child execve() (parent shim intact)");
 }
 
 int main(int argc, char **argv) {

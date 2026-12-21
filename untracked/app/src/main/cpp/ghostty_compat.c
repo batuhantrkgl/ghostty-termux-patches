@@ -1496,17 +1496,14 @@ static bool is_our_so_token(const char *tok, size_t tlen) {
 
 /* Inspect first bytes of target ELF for EI_CLASS mismatch or foreign PT_INTERP. */
 static bool is_foreign_elf(const char *path) {
-    fn_open_t ropen = real_open();
-    if (!ropen) return false;
+    /* Use direct_syscall: execve_core may run inside a vfork() child sharing parent TLS/t_in_shim. */
     int saved = errno;
-    t_in_shim++;
-    int fd = ropen(path, O_RDONLY | O_CLOEXEC);
-    t_in_shim--;
+    int fd = (int)direct_syscall(SYS_openat, AT_FDCWD, (long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
     if (fd < 0) { errno = saved; return false; }
 
     unsigned char hdr[512];
-    ssize_t n = read(fd, hdr, sizeof(hdr));
-    close(fd);
+    ssize_t n = (ssize_t)direct_syscall(SYS_read, fd, (long)hdr, (long)sizeof(hdr), 0, 0, 0);
+    direct_syscall(SYS_close, fd, 0, 0, 0, 0, 0);
     errno = saved;
     if (n < 64 || hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F') {
         return false;
@@ -1540,15 +1537,11 @@ static bool is_foreign_elf(const char *path) {
 }
 
 static bool follow_symlinks_bounded(const char *path, char *out, size_t out_sz) {
-    fn_readlink_t rlink = real_readlink();
     c_copy(out, out_sz, path);
-    if (!rlink) return true;
     int saved = errno;
     for (int depth = 0; depth < MAX_SYMLINK_DEPTH; depth++) {
         char linkbuf[PATH_MAX];
-        t_in_shim++;
-        ssize_t rl = rlink(out, linkbuf, sizeof(linkbuf) - 1);
-        t_in_shim--;
+        ssize_t rl = (ssize_t)direct_syscall(SYS_readlinkat, AT_FDCWD, (long)out, (long)linkbuf, (long)(sizeof(linkbuf) - 1), 0, 0);
         if (rl <= 0) break;
         linkbuf[rl] = '\0';
         char tr[PATH_MAX];
@@ -1645,35 +1638,27 @@ typedef struct {
 /* Returns 0 if not shebang / unchanged, 1 if rewritten, -1 on permission error (errno set). */
 static int probe_shebang(const char *path, ShebangInfo *info) {
     memset(info, 0, sizeof(*info));
-    fn_open_t ropen = real_open();
-    fn_faccessat_t raccess = real_faccessat();
-    fn_fstatat_t rstat = real_fstatat();
-    if (!ropen) return 0;
-
+    /* Use direct_syscall: execve_core may run inside a vfork() child sharing parent TLS/t_in_shim. */
     int saved = errno;
-    if (rstat) {
+#ifdef SYS_newfstatat
+    {
         struct stat st;
-        t_in_shim++;
-        int sr = rstat(AT_FDCWD, path, &st, 0);
-        t_in_shim--;
+        int sr = (int)direct_syscall(SYS_newfstatat, AT_FDCWD, (long)path, (long)&st, 0, 0, 0);
         if (sr != 0) { errno = saved; return 0; }
         if (S_ISDIR(st.st_mode)) { errno = EACCES; return -1; }
     }
-    if (raccess) {
-        t_in_shim++;
-        int ar = raccess(AT_FDCWD, path, X_OK, 0);
-        t_in_shim--;
+#endif
+    {
+        int ar = (int)direct_syscall(SYS_faccessat, AT_FDCWD, (long)path, X_OK, 0, 0, 0);
         if (ar != 0) { return -1; } /* Preserve EACCES / ENOENT */
     }
 
-    t_in_shim++;
-    int fd = ropen(path, O_RDONLY | O_CLOEXEC);
-    t_in_shim--;
+    int fd = (int)direct_syscall(SYS_openat, AT_FDCWD, (long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
     if (fd < 0) { errno = saved; return 0; }
 
     char buf[256];
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
-    close(fd);
+    ssize_t n = (ssize_t)direct_syscall(SYS_read, fd, (long)buf, (long)(sizeof(buf) - 1), 0, 0, 0);
+    direct_syscall(SYS_close, fd, 0, 0, 0, 0, 0);
     errno = saved;
     if (n < 3 || buf[0] != '#' || buf[1] != '!') return 0;
     buf[n] = '\0';
@@ -1805,18 +1790,14 @@ static int execve_core(const char *path, char *const argv[], char *const envp[],
     }
 
     int ret;
+    /* Never hold t_in_shim++ across execve/posix_spawn: in a vfork() child sharing parent memory,
+     * a successful execve never executes the decrement, permanently disabling the shim on parent! */
     if (use_spawn) {
         fn_posix_spawn_t rspawn = real_posix_spawn();
-        if (!rspawn) ret = ENOSYS;
-        else {
-            t_in_shim++;
-            ret = rspawn(pid_out, exec_buf, fa, attr, final_argv, final_env);
-            t_in_shim--;
-        }
+        ret = rspawn ? rspawn(pid_out, exec_buf, fa, attr, final_argv, final_env) : ENOSYS;
     } else {
-        t_in_shim++;
-        ret = rexec(exec_buf, final_argv, final_env);
-        t_in_shim--;
+        (void)rexec;
+        ret = (int)direct_syscall(SYS_execve, (long)exec_buf, (long)final_argv, (long)final_env, 0, 0, 0);
     }
 
     int saved = errno;
@@ -1932,40 +1913,23 @@ EXPORT int fexecve(int fd, char *const argv[], char *const envp[]) {
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0) return fn(fd, argv, envp);
 
-    char proc_path[64], target[PATH_MAX];
-    /* Format /proc/self/fd/<fd> without snprintf */
-    c_copy(proc_path, sizeof(proc_path), "/proc/self/fd/");
-    char digits[24];
-    int di = 0, v = fd;
-    if (v == 0) digits[di++] = '0';
-    while (v > 0 && di < 22) { digits[di++] = (char)('0' + (v % 10)); v /= 10; }
-    size_t pl = c_strlen(proc_path);
-    for (int i = di - 1; i >= 0 && pl + 1 < sizeof(proc_path); i--) proc_path[pl++] = digits[i];
-    proc_path[pl] = '\0';
-
-    fn_readlink_t rlink = real_readlink();
-    if (rlink) {
-        t_in_shim++;
-        ssize_t rl = rlink(proc_path, target, sizeof(target) - 1);
-        t_in_shim--;
-        if (rl > 0) {
-            target[rl] = '\0';
-            if (is_system_path(target) || is_su_binary(target) || is_foreign_elf(target)) {
-                char preload_buf[PATH_MAX];
-                char *stack_env[MAX_ENV_STACK];
-                char **mmap_env = NULL;
-                size_t mmap_env_sz = 0;
-                char *const *final_env = build_stripped_env(
-                    envp, is_su_binary(target), preload_buf, sizeof(preload_buf),
-                    stack_env, MAX_ENV_STACK, &mmap_env, &mmap_env_sz);
-                t_in_shim++;
-                int r = fn(fd, argv, final_env);
-                t_in_shim--;
-                int saved = errno;
-                if (mmap_env) munmap(mmap_env, mmap_env_sz);
-                errno = saved;
-                return r;
-            }
+    char target[PATH_MAX];
+    ssize_t rl = readlink_fd_raw(fd, target, sizeof(target) - 1);
+    if (rl > 0) {
+        target[rl] = '\0';
+        if (is_system_path(target) || is_su_binary(target) || is_foreign_elf(target)) {
+            char preload_buf[PATH_MAX];
+            char *stack_env[MAX_ENV_STACK];
+            char **mmap_env = NULL;
+            size_t mmap_env_sz = 0;
+            char *const *final_env = build_stripped_env(
+                envp, is_su_binary(target), preload_buf, sizeof(preload_buf),
+                stack_env, MAX_ENV_STACK, &mmap_env, &mmap_env_sz);
+            int r = fn(fd, argv, final_env);
+            int saved = errno;
+            if (mmap_env) munmap(mmap_env, mmap_env_sz);
+            errno = saved;
+            return r;
         }
     }
     return fn(fd, argv, envp);
