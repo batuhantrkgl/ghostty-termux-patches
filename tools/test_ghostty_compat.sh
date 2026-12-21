@@ -765,3 +765,18 @@ TEST_LONG_REL="${LONG_REL}" \
   "${TMP}/harness" \
   "${SRC_PREFIX}" "${SRC_HOME}" "${SRC_FILES}" "${SRC_APPS}" "${SRC_CACHE}" \
   "${DST_PREFIX}" "${DST_HOME}" "${DST_APPS}"
+
+# Real shell/coreutils regression test (mirrors init-termux-properties.sh):
+# GNU coreutils `mkdir -p` chdirs component-by-component and calls mkdir("com.termux") + chdir("com.termux").
+echo "testprop=1" > "${DST_PREFIX}/test.properties"
+LD_PRELOAD="${SHIM}" \
+GHOSTTY_COMPAT_SO="${SHIM}" \
+GHOSTTY_COMPAT_SRC_PREFIX="${SRC_PREFIX}" \
+PREFIX="${DST_PREFIX}" \
+HOME="${DST_HOME}" \
+  sh -c 'mkdir -p "$1/files/home/.termux" && cp "$1/files/usr/test.properties" "$1/files/home/.termux/"' _ "${SRC_DATA}"
+if [[ ! -f "${DST_HOME}/.termux/test.properties" || -e "${SRC_DATA}/files/home/.termux" ]]; then
+  echo "FAIL: coreutils mkdir -p + cp did not redirect cleanly to ${DST_HOME}/.termux/test.properties" >&2
+  exit 1
+fi
+echo "  [PASS] coreutils mkdir -p (relative chdir/mkdir) + cp regression test"

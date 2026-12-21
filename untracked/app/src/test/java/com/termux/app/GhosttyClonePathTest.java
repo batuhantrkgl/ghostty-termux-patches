@@ -144,7 +144,8 @@ public class GhosttyClonePathTest {
         assertTrue(script.contains(TermuxInstaller.GHOSTTY_AM_SHIM_MARKER));
         assertTrue(script.contains("PKG='" + PKG + "'"));
         assertTrue(script.contains("exec \"$AM_SOCKET_BIN\" \"$CMD\""));
-        assertFalse(script.contains("am.apk"));
+        assertFalse(script.contains("AM_APK_PATH"));
+        assertFalse(script.contains("app_process"));
         assertFalse(script.contains("unset LD_LIBRARY_PATH LD_PRELOAD"));
         assertFalse(script.contains("com.termux.api"));
 
@@ -226,5 +227,13 @@ public class GhosttyClonePathTest {
         assertEquals(com.termux.shared.termux.TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/sh", args[0]);
         assertEquals(tmp.getAbsolutePath(), args[1]);
         assertEquals("--flag", args[2]);
+    }
+
+    @Test
+    public void patchLoginScriptContent_preservesGhosttyCompatSoIdempotently() {
+        String orig = "export LD_PRELOAD=\"/data/data/com.termux/files/usr/lib/libtermux-exec-ld-preload.so\"\n";
+        String once = TermuxInstaller.patchLoginScriptContent(orig);
+        assertTrue(once.contains("export LD_PRELOAD=\"${GHOSTTY_COMPAT_SO:+$GHOSTTY_COMPAT_SO:}/data/data/com.termux/files/usr/lib/libtermux-exec-ld-preload.so\""));
+        assertEquals(once, TermuxInstaller.patchLoginScriptContent(once));
     }
 }

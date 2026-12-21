@@ -308,8 +308,18 @@ static inline void ensure_init(void) {
     }
 }
 
+static inline bool maybe_relative_termux(const char *p) {
+    while (p[0] == '.' && p[1] == '/') p += 2;
+    if (p[0] == 'c' && c_starts(p, "com.termux", 10) && (p[10] == '\0' || p[10] == '/')) return true;
+    if (p[0] == 'd' && c_starts(p, "data/", 5)) return true;
+    if (p[0] == 'u' && c_starts(p, "user/", 5)) return true;
+    if (p[0] == '0' && p[1] == '/') return true;
+    return false;
+}
+
 static inline bool maybe_termux_path(const char *p) {
-    if (!p || p[0] != '/') return false;
+    if (!p || !p[0]) return false;
+    if (p[0] != '/') return maybe_relative_termux(p);
 #ifdef GHOSTTY_COMPAT_TEST
     if (g_test_src_data[0] && c_starts(p, g_test_src_data, c_strlen(g_test_src_data))) return true;
 #endif
@@ -341,9 +351,58 @@ NOINLINE static bool translate_path_slow(const char *src, char *out, size_t out_
     return false;
 }
 
-static inline const char *tr_path(const char *src, char *buf, size_t buf_sz) {
+static inline void format_proc_fd_path(int fd, char *out, size_t out_sz) {
+    c_copy(out, out_sz, "/proc/self/fd/");
+    char digits[24];
+    int di = 0, v = fd;
+    if (v == 0) digits[di++] = '0';
+    while (v > 0 && di < 22) { digits[di++] = (char)('0' + (v % 10)); v /= 10; }
+    size_t pl = c_strlen(out);
+    for (int i = di - 1; i >= 0 && pl + 1 < out_sz; i--) out[pl++] = digits[i];
+    out[pl] = '\0';
+}
+
+static ssize_t readlink_fd_raw(int dirfd, char *base, size_t base_sz);
+
+NOINLINE static bool translate_rel_path_slow(int dirfd, const char *src, char *out, size_t out_sz, bool *overflow) {
+    if (overflow) *overflow = false;
+    ensure_init();
+    if (!g_active) return false;
+    while (src[0] == '.' && src[1] == '/') src += 2;
+
+    char base[PATH_MAX];
+    if (dirfd == AT_FDCWD) {
+        long r = syscall(SYS_getcwd, base, sizeof(base));
+        if (r <= 1) return false;
+        base[sizeof(base) - 1] = '\0';
+    } else if (dirfd >= 0) {
+        ssize_t rl = readlink_fd_raw(dirfd, base, sizeof(base) - 1);
+        if (rl <= 0) return false;
+        base[rl] = '\0';
+    } else {
+        return false;
+    }
+
+    size_t blen = c_strlen(base);
+    while (blen > 1 && base[blen - 1] == '/') base[--blen] = '\0';
+
+    char joined[PATH_MAX];
+    c_copy(joined, sizeof(joined), base);
+    if (!(blen == 1 && base[0] == '/')) {
+        if (!c_append(joined, sizeof(joined), "/")) return false;
+    }
+    if (!c_append(joined, sizeof(joined), src)) return false;
+    return translate_path_slow(joined, out, out_sz, overflow);
+}
+
+static inline const char *tr_path_at(int dirfd, const char *src, char *buf, size_t buf_sz) {
     if (__builtin_expect(!maybe_termux_path(src), 1)) return src;
-    return translate_path_slow(src, buf, buf_sz, NULL) ? buf : src;
+    if (src[0] == '/') return translate_path_slow(src, buf, buf_sz, NULL) ? buf : src;
+    return translate_rel_path_slow(dirfd, src, buf, buf_sz, NULL) ? buf : src;
+}
+
+static inline const char *tr_path(const char *src, char *buf, size_t buf_sz) {
+    return tr_path_at(AT_FDCWD, src, buf, buf_sz);
 }
 
 /* --- Lock-free lazy dlsym(RTLD_NEXT, ...) resolution --- */
@@ -466,6 +525,17 @@ DECL_REAL(int, posix_spawn_file_actions_addchdir_np, (ghostty_psfa_t *, const ch
 DECL_REAL(int, system, (const char *))
 DECL_REAL(FILE *, popen, (const char *, const char *))
 
+static ssize_t readlink_fd_raw(int dirfd, char *base, size_t base_sz) {
+    char proc_path[64];
+    format_proc_fd_path(dirfd, proc_path, sizeof(proc_path));
+    int saved = errno;
+    t_in_shim++;
+    ssize_t rl = (ssize_t)syscall(SYS_readlinkat, AT_FDCWD, proc_path, base, base_sz);
+    t_in_shim--;
+    errno = saved;
+    return rl;
+}
+
 static inline int open_needs_mode(int flags) {
 #ifdef O_TMPFILE
     return ((flags & O_CREAT) != 0) || ((flags & O_TMPFILE) == O_TMPFILE);
@@ -535,7 +605,7 @@ EXPORT int openat(int dirfd, const char *path, int flags, ...) {
         return nm ? fn(dirfd, path, flags, mode) : fn(dirfd, path, flags);
     }
     char buf[PATH_MAX];
-    const char *tp = tr_path(path, buf, sizeof(buf));
+    const char *tp = tr_path_at(dirfd, path, buf, sizeof(buf));
     return nm ? fn(dirfd, tp, flags, mode) : fn(dirfd, tp, flags);
 }
 
@@ -556,7 +626,7 @@ EXPORT int openat64(int dirfd, const char *path, int flags, ...) {
         return nm ? fn(dirfd, path, flags, mode) : fn(dirfd, path, flags);
     }
     char buf[PATH_MAX];
-    const char *tp = tr_path(path, buf, sizeof(buf));
+    const char *tp = tr_path_at(dirfd, path, buf, sizeof(buf));
     return nm ? fn(dirfd, tp, flags, mode) : fn(dirfd, tp, flags);
 }
 
@@ -574,7 +644,7 @@ EXPORT int __openat_2(int dirfd, const char *path, int flags) {
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, flags);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), flags);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), flags);
 }
 #endif
 
@@ -805,7 +875,7 @@ EXPORT int scandirat(int dirfd, const char *dirp, struct dirent ***namelist,
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(dirp)) return fn(dirfd, dirp, namelist, filter, compar);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(dirp, buf, sizeof(buf)), namelist, filter, compar);
+    return fn(dirfd, tr_path_at(dirfd, dirp, buf, sizeof(buf)), namelist, filter, compar);
 }
 
 EXPORT int scandirat64(int dirfd, const char *dirp, struct dirent64 ***namelist,
@@ -815,7 +885,7 @@ EXPORT int scandirat64(int dirfd, const char *dirp, struct dirent64 ***namelist,
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(dirp)) return fn(dirfd, dirp, namelist, filter, compar);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(dirp, buf, sizeof(buf)), namelist, filter, compar);
+    return fn(dirfd, tr_path_at(dirfd, dirp, buf, sizeof(buf)), namelist, filter, compar);
 }
 
 EXPORT int glob(const char *pattern, int flags, int (*errfunc)(const char *, int), glob_t *pglob) {
@@ -865,7 +935,7 @@ EXPORT int fstatat(int dirfd, const char *path, struct stat *st, int flags) {
     if (!fn) return (int)syscall(SYS_newfstatat, dirfd, path, st, flags);
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, st, flags);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), st, flags);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), st, flags);
 }
 
 EXPORT int fstatat64(int dirfd, const char *path, struct stat64 *st, int flags) {
@@ -873,7 +943,7 @@ EXPORT int fstatat64(int dirfd, const char *path, struct stat64 *st, int flags) 
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, st, flags);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), st, flags);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), st, flags);
 }
 
 EXPORT int statx(int dirfd, const char *path, int flags, unsigned int mask, struct statx *buf_out) {
@@ -881,7 +951,7 @@ EXPORT int statx(int dirfd, const char *path, int flags, unsigned int mask, stru
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, flags, mask, buf_out);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), flags, mask, buf_out);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), flags, mask, buf_out);
 }
 
 EXPORT int statfs(const char *path, struct statfs *buf_out) {
@@ -924,7 +994,7 @@ static ssize_t rewrite_readlink_out(ssize_t r, char *out, size_t bufsiz) {
     if (n >= PATH_MAX) return r;
     char tmp[PATH_MAX];
     c_copy_n(tmp, sizeof(tmp), out, n);
-    if (!maybe_termux_path(tmp)) return r;
+    if (tmp[0] != '/' || !maybe_termux_path(tmp)) return r;
     char rewritten[PATH_MAX];
     if (!translate_path_slow(tmp, rewritten, sizeof(rewritten), NULL)) return r;
     size_t rlen = c_strlen(rewritten);
@@ -947,7 +1017,7 @@ EXPORT ssize_t readlinkat(int dirfd, const char *path, char *out, size_t bufsiz)
     if (!fn) return (ssize_t)syscall(SYS_readlinkat, dirfd, path, out, bufsiz);
     if (t_in_shim > 0) return fn(dirfd, path, out, bufsiz);
     char buf[PATH_MAX];
-    ssize_t r = fn(dirfd, tr_path(path, buf, sizeof(buf)), out, bufsiz);
+    ssize_t r = fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), out, bufsiz);
     return rewrite_readlink_out(r, out, bufsiz);
 }
 
@@ -967,7 +1037,7 @@ EXPORT ssize_t __readlinkat_chk(int dirfd, const char *path, char *out, size_t l
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0) return fn(dirfd, path, out, len, buflen);
     char buf[PATH_MAX];
-    ssize_t r = fn(dirfd, tr_path(path, buf, sizeof(buf)), out, len, buflen);
+    ssize_t r = fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), out, len, buflen);
     size_t max_safe = len < buflen ? len : buflen;
     return rewrite_readlink_out(r, out, max_safe);
 }
@@ -986,7 +1056,7 @@ EXPORT int symlinkat(const char *target, int newdirfd, const char *linkpath) {
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0) return fn(target, newdirfd, linkpath);
     char b1[PATH_MAX], b2[PATH_MAX];
-    return fn(tr_path(target, b1, sizeof(b1)), newdirfd, tr_path(linkpath, b2, sizeof(b2)));
+    return fn(tr_path(target, b1, sizeof(b1)), newdirfd, tr_path_at(newdirfd, linkpath, b2, sizeof(b2)));
 }
 
 EXPORT int link(const char *oldpath, const char *newpath) {
@@ -1002,7 +1072,8 @@ EXPORT int linkat(int olddirfd, const char *oldpath, int newdirfd, const char *n
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0) return fn(olddirfd, oldpath, newdirfd, newpath, flags);
     char b1[PATH_MAX], b2[PATH_MAX];
-    return fn(olddirfd, tr_path(oldpath, b1, sizeof(b1)), newdirfd, tr_path(newpath, b2, sizeof(b2)), flags);
+    return fn(olddirfd, tr_path_at(olddirfd, oldpath, b1, sizeof(b1)),
+              newdirfd, tr_path_at(newdirfd, newpath, b2, sizeof(b2)), flags);
 }
 
 EXPORT char *realpath(const char *path, char *resolved) {
@@ -1028,7 +1099,7 @@ EXPORT int mkdirat(int dirfd, const char *path, mode_t mode) {
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, mode);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), mode);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), mode);
 }
 
 EXPORT int rmdir(const char *path) {
@@ -1052,7 +1123,7 @@ EXPORT int unlinkat(int dirfd, const char *path, int flags) {
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, flags);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), flags);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), flags);
 }
 
 EXPORT int remove(const char *path) {
@@ -1076,7 +1147,8 @@ EXPORT int renameat(int olddirfd, const char *oldpath, int newdirfd, const char 
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0) return fn(olddirfd, oldpath, newdirfd, newpath);
     char b1[PATH_MAX], b2[PATH_MAX];
-    return fn(olddirfd, tr_path(oldpath, b1, sizeof(b1)), newdirfd, tr_path(newpath, b2, sizeof(b2)));
+    return fn(olddirfd, tr_path_at(olddirfd, oldpath, b1, sizeof(b1)),
+              newdirfd, tr_path_at(newdirfd, newpath, b2, sizeof(b2)));
 }
 
 EXPORT int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char *newpath, unsigned int flags) {
@@ -1084,7 +1156,8 @@ EXPORT int renameat2(int olddirfd, const char *oldpath, int newdirfd, const char
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0) return fn(olddirfd, oldpath, newdirfd, newpath, flags);
     char b1[PATH_MAX], b2[PATH_MAX];
-    return fn(olddirfd, tr_path(oldpath, b1, sizeof(b1)), newdirfd, tr_path(newpath, b2, sizeof(b2)), flags);
+    return fn(olddirfd, tr_path_at(olddirfd, oldpath, b1, sizeof(b1)),
+              newdirfd, tr_path_at(newdirfd, newpath, b2, sizeof(b2)), flags);
 }
 
 EXPORT int mkfifo(const char *path, mode_t mode) {
@@ -1100,7 +1173,7 @@ EXPORT int mkfifoat(int dirfd, const char *path, mode_t mode) {
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, mode);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), mode);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), mode);
 }
 
 EXPORT int mknod(const char *path, mode_t mode, dev_t dev) {
@@ -1116,7 +1189,7 @@ EXPORT int mknodat(int dirfd, const char *path, mode_t mode, dev_t dev) {
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, mode, dev);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), mode, dev);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), mode, dev);
 }
 
 /* --- F. Metadata --- */
@@ -1134,7 +1207,7 @@ EXPORT int fchmodat(int dirfd, const char *path, mode_t mode, int flags) {
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, mode, flags);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), mode, flags);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), mode, flags);
 }
 
 EXPORT int chown(const char *path, uid_t owner, gid_t group) {
@@ -1158,7 +1231,7 @@ EXPORT int fchownat(int dirfd, const char *path, uid_t owner, gid_t group, int f
     if (!fn) { errno = ENOSYS; return -1; }
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, owner, group, flags);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), owner, group, flags);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), owner, group, flags);
 }
 
 EXPORT int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags) {
@@ -1167,7 +1240,7 @@ EXPORT int utimensat(int dirfd, const char *path, const struct timespec times[2]
     const char * volatile vp = path;
     if (!vp || t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, times, flags);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), times, flags);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), times, flags);
 }
 
 EXPORT int utime(const char *path, const struct utimbuf *times) {
@@ -1192,7 +1265,7 @@ EXPORT int futimesat(int dirfd, const char *path, const struct timeval times[2])
     const char * volatile vp = path;
     if (!vp || t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, times);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), times);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), times);
 }
 
 EXPORT int lutimes(const char *path, const struct timeval times[2]) {
@@ -1218,7 +1291,7 @@ EXPORT int faccessat(int dirfd, const char *path, int mode, int flags) {
     if (!fn) return (int)syscall(SYS_faccessat, dirfd, path, mode, flags);
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, mode, flags);
     char buf[PATH_MAX];
-    return fn(dirfd, tr_path(path, buf, sizeof(buf)), mode, flags);
+    return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), mode, flags);
 }
 
 EXPORT int chdir(const char *path) {
