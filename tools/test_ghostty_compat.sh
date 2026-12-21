@@ -358,7 +358,14 @@ static void test_stat_boundary_and_fsops(void) {
     int cfd = creat(f1, 0600);
     CHECK(cfd >= 0, "creat f1");
     const char * volatile null_path = NULL;
+#ifdef __ANDROID__
     CHECK(utimensat(cfd, null_path, NULL, 0) == 0, "utimensat(fd, NULL)");
+#else
+    /* glibc's utimensat wrapper rejects NULL with EINVAL; verify passthrough without crashing. */
+    errno = 0;
+    CHECK(utimensat(cfd, null_path, NULL, 0) == 0 || errno == EINVAL, "utimensat(fd, NULL) forwarded");
+#endif
+    CHECK(utimensat(AT_FDCWD, f1, NULL, 0) == 0, "utimensat(AT_FDCWD, translated path)");
     close(cfd);
     CHECK(chmod(f1, 0640) == 0, "chmod");
     CHECK(chown(f1, getuid(), getgid()) == 0, "chown same uid/gid");
