@@ -357,7 +357,8 @@ static void test_stat_boundary_and_fsops(void) {
     CHECK(mkdir(dirp, 0700) == 0, "mkdir");
     int cfd = creat(f1, 0600);
     CHECK(cfd >= 0, "creat f1");
-    CHECK(utimensat(cfd, NULL, NULL, 0) == 0, "utimensat(fd, NULL)");
+    const char * volatile null_path = NULL;
+    CHECK(utimensat(cfd, null_path, NULL, 0) == 0, "utimensat(fd, NULL)");
     close(cfd);
     CHECK(chmod(f1, 0640) == 0, "chmod");
     CHECK(chown(f1, getuid(), getgid()) == 0, "chown same uid/gid");
@@ -441,7 +442,9 @@ static void test_af_unix(void) {
         struct sockaddr_un un;
         memset(&un, 0, sizeof(un));
         un.sun_family = AF_UNIX;
-        strncpy(un.sun_path, src_sock, sizeof(un.sun_path) - 1);
+        size_t s_len = strlen(src_sock);
+        CHECK(s_len < sizeof(un.sun_path), "src_sock fits sun_path");
+        memcpy(un.sun_path, src_sock, s_len + 1);
         CHECK(bind(sfd, (struct sockaddr *)&un, sizeof(un)) == 0, "bind apps/com.termux sock");
         CHECK(access(dst_sock, F_OK) == 0, "socket created at dst files/apps/<pkg>");
         CHECK(listen(sfd, 1) == 0, "listen");
