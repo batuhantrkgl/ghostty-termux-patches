@@ -480,6 +480,32 @@ static int patch_runpath_tree(const char *root, const char *rel) {
     return patched;
 }
 
+#define MAX_TEXT_RELOC_BYTES (32u * 1024u * 1024u)
+
+static bool buf_has_old_ref(const char *data, size_t len) {
+    const char *olds[3] = { OLD_PREFIX, OLD_HOME, OLD_CACHE };
+    const char *news[3] = { g_prefix, g_home, g_cache };
+    for (int k = 0; k < 3; k++) {
+        size_t olen = strlen(olds[k]);
+        size_t nlen = strlen(news[k]);
+        size_t pos = 0;
+        while (pos + olen <= len) {
+            const char *m = memmem(data + pos, len - pos, olds[k], olen);
+            if (!m) break;
+            size_t off = (size_t)(m - data);
+            /* Ignore matches that are already part of the relocated destination path
+             * (e.g. test prefixes mounted under /data/data/com.termux/files/usr/tmp). */
+            if (nlen >= olen && strncmp(news[k], olds[k], olen) == 0 &&
+                off + nlen <= len && memcmp(m, news[k], nlen) == 0) {
+                pos = off + nlen;
+                continue;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Copy regular file, rewriting com.termux paths in text/script files (never binaries). */
 static bool copy_file_relocated(const char *src, const char *dst, mode_t mode) {
     struct stat st;
@@ -522,8 +548,10 @@ static bool copy_file_relocated(const char *src, const char *dst, mode_t mode) {
         is_binary = true;
     }
 
-    /* For text/script files <= 2 MiB, rewrite all com.termux path references in body + shebang */
-    if (!is_binary && st.st_size > 0 && st.st_size <= 2 * 1024 * 1024) {
+    /* For NUL-free text/script files <= 32 MiB (e.g. large JS bundles like opencode),
+     * rewrite all com.termux path references in body + shebang. Checking the full buffer
+     * for NUL bytes ensures binary assets with ASCII headers are never corrupted. */
+    if (!is_binary && st.st_size > 0 && (uint64_t)st.st_size <= MAX_TEXT_RELOC_BYTES) {
         size_t fsz = (size_t)st.st_size;
         char *all = malloc(fsz);
         if (all) {
@@ -533,7 +561,14 @@ static bool copy_file_relocated(const char *src, const char *dst, mode_t mode) {
             while (total < fsz && (r = read(in, all + total, fsz - total)) > 0) {
                 total += (size_t)r;
             }
-            bool ok = (r >= 0) && write_text_relocated(out, all, total);
+            bool ok = false;
+            if (r >= 0) {
+                if (memchr(all, '\0', total) == NULL) {
+                    ok = write_text_relocated(out, all, total);
+                } else {
+                    ok = (write(out, all, total) == (ssize_t)total);
+                }
+            }
             free(all);
             close(in);
             fchmod(out, mode & 07777);
@@ -919,6 +954,77 @@ static int unpack_one_deb(const char *deb_path, const char *info_dir) {
     return 0;
 }
 
+static bool relocate_text_file_in_place(const char *path, mode_t mode, uint64_t fsz) {
+    if (fsz == 0 || fsz > MAX_TEXT_RELOC_BYTES) return false;
+    int in = open(path, O_RDONLY);
+    if (in < 0) return false;
+
+    unsigned char hdr[8192];
+    ssize_t first = read(in, hdr, sizeof(hdr));
+    if (first <= 0) { close(in); return false; }
+    if (((size_t)first >= 4 && memcmp(hdr, "\x7f""ELF", 4) == 0) ||
+        memchr(hdr, '\0', (size_t)first) != NULL) {
+        close(in);
+        return false;
+    }
+
+    char *all = malloc((size_t)fsz);
+    if (!all) { close(in); return false; }
+    memcpy(all, hdr, (size_t)first);
+    size_t total = (size_t)first;
+    ssize_t r = 0;
+    while (total < (size_t)fsz && (r = read(in, all + total, (size_t)fsz - total)) > 0) {
+        total += (size_t)r;
+    }
+    close(in);
+    if (r < 0 || memchr(all, '\0', total) != NULL || !buf_has_old_ref(all, total)) {
+        free(all);
+        return false;
+    }
+
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof(tmp), "%s.ghostty-tr.%d", path, (int)getpid());
+    int out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode & 07777);
+    if (out < 0) { free(all); return false; }
+    bool ok = write_text_relocated(out, all, total);
+    free(all);
+    fchmod(out, mode & 07777);
+    close(out);
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return false;
+    }
+    return true;
+}
+
+static int relocate_text_tree(const char *root, const char *rel) {
+    char dir_path[PATH_MAX];
+    if (rel[0]) snprintf(dir_path, sizeof(dir_path), "%s/%s", root, rel);
+    else snprintf(dir_path, sizeof(dir_path), "%s", root);
+    DIR *d = opendir(dir_path);
+    if (!d) return 0;
+    int relocated = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
+        char child_rel[PATH_MAX], full[PATH_MAX];
+        if (rel[0]) snprintf(child_rel, sizeof(child_rel), "%s/%s", rel, ent->d_name);
+        else snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
+        snprintf(full, sizeof(full), "%s/%s", root, child_rel);
+        struct stat st;
+        if (lstat(full, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            relocated += relocate_text_tree(root, child_rel);
+        } else if (S_ISREG(st.st_mode)) {
+            if (relocate_text_file_in_place(full, st.st_mode, (uint64_t)st.st_size)) {
+                relocated++;
+            }
+        }
+    }
+    closedir(d);
+    return relocated;
+}
+
 static int cmd_unpack(int count, char **debs) {
     char info_dir[PATH_MAX];
     snprintf(info_dir, sizeof(info_dir), "%s/info", g_admindir);
@@ -1053,7 +1159,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    enum { CMD_NONE, CMD_UNPACK, CMD_CONFIGURE, CMD_REMOVE, CMD_SET_SELECTIONS, CMD_GET_SELECTIONS, CMD_PATCH_RUNPATH } cmd = CMD_NONE;
+    enum { CMD_NONE, CMD_UNPACK, CMD_CONFIGURE, CMD_REMOVE, CMD_SET_SELECTIONS, CMD_GET_SELECTIONS, CMD_PATCH_RUNPATH, CMD_RELOCATE_TEXT } cmd = CMD_NONE;
     bool pending = false;
     char **items = calloc((size_t)argc + 1, sizeof(char *));
     int nitems = 0;
@@ -1074,6 +1180,8 @@ int main(int argc, char **argv) {
             cmd = CMD_GET_SELECTIONS;
         } else if (strcmp(a, "--patch-runpath") == 0) {
             cmd = CMD_PATCH_RUNPATH;
+        } else if (strcmp(a, "--relocate-text") == 0) {
+            cmd = CMD_RELOCATE_TEXT;
         } else if (strcmp(a, "--status-fd") == 0 && i + 1 < argc) {
             g_status_fd = atoi(argv[++i]);
         } else if (strncmp(a, "--status-fd=", 12) == 0) {
@@ -1143,6 +1251,19 @@ int main(int argc, char **argv) {
             total += patch_runpath_tree(root, subdirs[i]);
         }
         printf("Patched %d ELF RUNPATH entries in %s\n", total, root);
+        rc = 0;
+    } else if (cmd == CMD_RELOCATE_TEXT) {
+        const char *root = (nitems > 0 && items[0][0]) ? items[0] : g_prefix;
+        if (strcmp(g_prefix, OLD_PREFIX) == 0 && strcmp(g_home, OLD_HOME) == 0 && strcmp(g_cache, OLD_CACHE) == 0) {
+            printf("Relocated 0 text files in %s\n", root);
+        } else {
+            const char *subdirs[] = { "bin", "lib", "libexec", "share", "etc", NULL };
+            int total = 0;
+            for (int i = 0; subdirs[i] != NULL; i++) {
+                total += relocate_text_tree(root, subdirs[i]);
+            }
+            printf("Relocated %d text files in %s\n", total, root);
+        }
         rc = 0;
     }
     free(items);

@@ -313,4 +313,83 @@ else
   echo "  [INFO] skipping hardlink test (SELinux/filesystem denied link)"
 fi
 
+# 16. Large (>2 MiB) text/JS bundles are relocated during unpack & late-NUL binaries stay untouched
+python3 - "${TMP}/debs/bigbundle_1.0.deb" "${arch}" <<'PY'
+import io, os, sys, tarfile, time
+
+deb_path, arch = sys.argv[1], sys.argv[2]
+
+def ar_member(name: str, data: bytes) -> bytes:
+    hdr = f"{name:<16}{int(time.time()):<12}{0:<6}{0:<6}{'100644':<8}{len(data):<10}`\n".encode("ascii")
+    pad = b"\n" if len(data) % 2 == 1 else b""
+    return hdr + data + pad
+
+ctrl_buf = io.BytesIO()
+with tarfile.open(fileobj=ctrl_buf, mode="w:gz") as tf:
+    ctrl = (
+        f"Package: bigbundle\nVersion: 1.0\nArchitecture: {arch}\n"
+        "Maintainer: test\nDescription: large JS bundle relocation test\n"
+    ).encode("utf-8")
+    ti = tarfile.TarInfo("./control")
+    ti.size = len(ctrl)
+    ti.mode = 0o644
+    tf.addfile(ti, io.BytesIO(ctrl))
+
+big_js = (
+    b"// @bun\n"
+    + b"import {a} from \"/data/data/com.termux/files/usr/lib/opencode/chunk-a.js\";\n"
+    + (b"x" * (2 * 1024 * 1024 + 65536))
+    + b"\nimport {b} from \"/data/data/com.termux/files/usr/lib/opencode/chunk-b.js\";\n"
+)
+late_nul = (
+    b"ASCII_HEADER_ONLY\n/data/data/com.termux/files/usr/KEEP_LATE_NUL\n"
+    + (b"A" * (1024 * 1024))
+    + b"\x00"
+    + (b"B" * (1024 * 1024))
+)
+
+data_buf = io.BytesIO()
+with tarfile.open(fileobj=data_buf, mode="w:gz") as tf:
+    for rel, content in [
+        ("lib/opencode/big.js", big_js),
+        ("share/late_nul.bin", late_nul),
+    ]:
+        ti = tarfile.TarInfo("./data/data/com.termux/files/usr/" + rel)
+        ti.size = len(content)
+        ti.mode = 0o644
+        tf.addfile(ti, io.BytesIO(content))
+
+with open(deb_path, "wb") as f:
+    f.write(b"!<arch>\n" + ar_member("debian-binary", b"2.0\n")
+            + ar_member("control.tar.gz", ctrl_buf.getvalue())
+            + ar_member("data.tar.gz", data_buf.getvalue()))
+PY
+"${BIN}" --admindir="${ADMIN}" --unpack "${TMP}/debs/bigbundle_1.0.deb" >/dev/null
+grep -q "${PREFIX}/lib/opencode/chunk-a.js" "${PREFIX}/lib/opencode/big.js" || fail "big.js head import not rewritten"
+grep -q "${PREFIX}/lib/opencode/chunk-b.js" "${PREFIX}/lib/opencode/big.js" || fail "big.js tail import not rewritten"
+if sed "s|${TMP}||g" "${PREFIX}/lib/opencode/big.js" | grep -q "/data/data/com\.termux/"; then
+  fail "leftover com.termux ref in >2 MiB big.js"
+fi
+grep -qa "/data/data/com\.termux/files/usr/KEEP_LATE_NUL" "${PREFIX}/share/late_nul.bin" || fail "late-NUL binary was erroneously modified"
+ok "unpack relocates >2 MiB JS bundle and preserves late-NUL binary"
+
+# 17. --relocate-text fixes pre-existing >2 MiB JS bundles, skips late-NUL binaries, and is idempotent
+python3 - "${PREFIX}/lib/opencode/existing.js" <<'PY'
+import sys
+data = (
+    b"// @bun\nimport \"/data/data/com.termux/files/usr/lib/opencode/x.js\";\n"
+    + (b"y" * (2 * 1024 * 1024 + 80000))
+    + b"\nimport \"/data/data/com.termux/files/usr/lib/opencode/z.js\";\n"
+)
+open(sys.argv[1], "wb").write(data)
+PY
+rel_out1="$("${BIN}" --relocate-text "${PREFIX}")"
+echo "${rel_out1}" | grep -q "Relocated 1 text files" || fail "unexpected rel_out1: ${rel_out1}"
+grep -q "${PREFIX}/lib/opencode/x.js" "${PREFIX}/lib/opencode/existing.js" || fail "existing.js head not relocated"
+grep -q "${PREFIX}/lib/opencode/z.js" "${PREFIX}/lib/opencode/existing.js" || fail "existing.js tail not relocated"
+grep -qa "/data/data/com\.termux/files/usr/KEEP_LATE_NUL" "${PREFIX}/share/late_nul.bin" || fail "late-NUL binary corrupted by --relocate-text"
+rel_out2="$("${BIN}" --relocate-text "${PREFIX}")"
+echo "${rel_out2}" | grep -q "Relocated 0 text files" || fail "expected idempotent 0, got: ${rel_out2}"
+ok "--relocate-text fixes >2 MiB JS bundle, skips late-NUL binary, and is idempotent"
+
 echo "==> ALL ${PASS} dpkg-ghostty C tests PASSED"

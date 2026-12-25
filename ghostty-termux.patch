@@ -220,7 +220,7 @@ index 0c9f741..a02adab 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..3bb5979 100644
+index b141499..d666c23 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -255,7 +255,7 @@ index b141499..3bb5979 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,51 @@ final class TermuxInstaller {
+@@ -107,6 +116,52 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -301,13 +301,14 @@ index b141499..3bb5979 100644
 +                    if (ensureCloneRunpathPatched(expectedDpkg, new File(TERMUX_PREFIX_DIR_PATH), loggerSink)) {
 +                        TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                    }
++                    ensureCloneTextRelocated(expectedDpkg, new File(TERMUX_PREFIX_DIR_PATH), loggerSink);
 +                    // Also repair any bootstrap symlinks still pointing to /data/data/com.termux/ (e.g. trusted.gpg.d/*.gpg).
 +                    rewriteCloneSymlinksIfNeeded(new File(TERMUX_PREFIX_DIR_PATH), loggerSink);
 +                }
                  whenDone.run();
                  return;
              }
-@@ -114,129 +168,536 @@ final class TermuxInstaller {
+@@ -114,129 +169,576 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -524,12 +525,10 @@ index b141499..3bb5979 100644
 +                    String dpkgGhosttyFresh = new File(activity.getApplicationInfo().nativeLibraryDir, "libdpkg-ghostty.so").getAbsolutePath();
 +                    ensureCloneRunpathPatched(new File(dpkgGhosttyFresh).canExecute() ? dpkgGhosttyFresh : null,
 +                        new File(TERMUX_PREFIX_DIR_PATH), sink);
++                    ensureCloneTextRelocated(new File(dpkgGhosttyFresh).canExecute() ? dpkgGhosttyFresh : null,
++                        new File(TERMUX_PREFIX_DIR_PATH), sink);
 +                }
- 
--                    if (symlinks.isEmpty())
--                        throw new RuntimeException("No SYMLINKS.txt encountered");
--                    for (Pair<String, String> symlink : symlinks) {
--                        Os.symlink(symlink.first, symlink.second);
++
 +                Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 +                sink.log("Writing shell environment...");
 +
@@ -546,7 +545,11 @@ index b141499..3bb5979 100644
 +            }
 +        }, "TermuxBootstrapInstaller").start();
 +    }
-+
+ 
+-                    if (symlinks.isEmpty())
+-                        throw new RuntimeException("No SYMLINKS.txt encountered");
+-                    for (Pair<String, String> symlink : symlinks) {
+-                        Os.symlink(symlink.first, symlink.second);
 +    private static void generateCloneAptConfig(@NonNull Activity activity, @NonNull LogSink sink) {
 +        try {
 +            File aptDir = new File(TERMUX_PREFIX_DIR_PATH, "etc/apt");
@@ -566,11 +569,11 @@ index b141499..3bb5979 100644
 +                    File binDpkgOrig = new File(prefix, "bin/dpkg.orig");
 +                    if (binDpkg.exists() && !java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) && !binDpkgOrig.exists()) {
 +                        binDpkg.renameTo(binDpkgOrig);
-                     }
++                    }
 +                    if (!java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) || !dpkgGhostty.equals(Os.readlink(binDpkg.getAbsolutePath()))) {
 +                        binDpkg.delete();
 +                        Os.symlink(dpkgGhostty, binDpkg.getAbsolutePath());
-+                    }
+                     }
 +                } catch (Exception e) {
 +                    sink.log("[WARN] Failed linking bin/dpkg to libdpkg-ghostty.so: " + e.getMessage());
 +                }
@@ -653,7 +656,9 @@ index b141499..3bb5979 100644
 +            return null;
 +        }
 +    }
-+
+ 
+-                    // Recreate env file since termux prefix was wiped earlier
+-                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +    static final String GHOSTTY_AM_SHIM_MARKER = "# GHOSTTY_AM_SHIM";
 +
 +    static String buildAmShimScript(@NonNull String pkgName, @NonNull String prefix) {
@@ -707,8 +712,7 @@ index b141499..3bb5979 100644
 +            "exec \"$AM_SOCKET_BIN\" \"$CMD\"\n";
 +    }
  
--                    // Recreate env file since termux prefix was wiped earlier
--                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
+-                    activity.runOnUiThread(whenDone);
 +    static void ensureCloneAmShim(@NonNull File prefixDir, @NonNull String pkgName, @NonNull LogSink sink) {
 +        if ("com.termux".equals(pkgName) || !prefixDir.isDirectory()) return;
 +        File amApk = new File(prefixDir, "libexec/termux-am/am.apk");
@@ -737,7 +741,8 @@ index b141499..3bb5979 100644
 +        }
 +    }
  
--                    activity.runOnUiThread(whenDone);
+-                } catch (final Exception e) {
+-                    showBootstrapErrorDialog(activity, whenDone, Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
 +    static String patchLoginScriptContent(@NonNull String content) {
 +        if (content.contains("GHOSTTY_COMPAT_SO")) return content;
 +        return content.replace(
@@ -745,8 +750,14 @@ index b141499..3bb5979 100644
 +            "export LD_PRELOAD=\"${GHOSTTY_COMPAT_SO:+$GHOSTTY_COMPAT_SO:}");
 +    }
  
--                } catch (final Exception e) {
--                    showBootstrapErrorDialog(activity, whenDone, Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
+-                } finally {
+-                    activity.runOnUiThread(() -> {
+-                        try {
+-                            progress.dismiss();
+-                        } catch (RuntimeException e) {
+-                            // Activity already dismissed - ignore.
+-                        }
+-                    });
 +    private static void patchCloneLoginIfNeeded(@NonNull File prefixDir, @NonNull LogSink sink) {
 +        File loginFile = new File(prefixDir, "bin/login");
 +        if (!loginFile.isFile()) return;
@@ -765,16 +776,9 @@ index b141499..3bb5979 100644
 +            sink.log("[WARN] Failed patching bin/login: " + e.getMessage());
 +        }
 +    }
- 
--                } finally {
--                    activity.runOnUiThread(() -> {
--                        try {
--                            progress.dismiss();
--                        } catch (RuntimeException e) {
--                            // Activity already dismissed - ignore.
--                        }
--                    });
++
 +    static final String RUNPATH_MARKER_REL = "etc/.ghostty-runpath-v1";
++    static final String TEXT_RELOC_MARKER_REL = "etc/.ghostty-text-reloc-v1";
 +
 +    private static boolean ensureCloneRunpathPatched(@Nullable String dpkgBin,
 +                                                     @NonNull File prefixDir,
@@ -805,6 +809,43 @@ index b141499..3bb5979 100644
 +            sink.log("[WARN] --patch-runpath exited with code " + rc);
 +        } catch (Exception e) {
 +            sink.log("[WARN] Failed patching ELF RUNPATHs: " + e.getMessage());
++        }
++        return false;
++    }
++
++    private static boolean ensureCloneTextRelocated(@Nullable String dpkgBin,
++                                                      @NonNull File prefixDir,
++                                                      @NonNull LogSink sink) {
++        if (dpkgBin == null || dpkgBin.isEmpty() || !prefixDir.isDirectory()) return false;
++        File marker = new File(prefixDir, TEXT_RELOC_MARKER_REL);
++        if (marker.isFile()) return false;
++        try {
++            ProcessBuilder pb = new ProcessBuilder(dpkgBin, "--relocate-text", prefixDir.getAbsolutePath())
++                .redirectErrorStream(true);
++            pb.environment().put("PREFIX", prefixDir.getAbsolutePath());
++            String prefixPath = prefixDir.getAbsolutePath();
++            if (prefixPath.endsWith("/files/usr")) {
++                pb.environment().put("HOME", prefixPath.substring(0, prefixPath.length() - "/usr".length()) + "/home");
++            }
++            Process p = pb.start();
++            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
++                String line;
++                while ((line = r.readLine()) != null) {
++                    sink.log(line);
++                }
++            }
++            int rc = p.waitFor();
++            if (rc == 0) {
++                File parent = marker.getParentFile();
++                if (parent != null && !parent.exists()) parent.mkdirs();
++                try (FileOutputStream out = new FileOutputStream(marker)) {
++                    out.write("1\n".getBytes(StandardCharsets.UTF_8));
++                }
++                return true;
++            }
++            sink.log("[WARN] --relocate-text exited with code " + rc);
++        } catch (Exception e) {
++            sink.log("[WARN] Failed relocating large text files: " + e.getMessage());
 +        }
 +        return false;
 +    }
