@@ -141,6 +141,30 @@ public class GhosttyClonePathTest {
     }
 
     @Test
+    public void applyCloneEnvironment_omitsLdLibraryPathWhenRunpathMarkerPresent() throws Exception {
+        java.io.File tmpPrefix = java.nio.file.Files.createTempDirectory("ghostty-rp-env-").toFile();
+        java.io.File etcDir = new java.io.File(tmpPrefix, "etc");
+        java.io.File marker = new java.io.File(etcDir, ".ghostty-runpath-v1");
+        try {
+            HashMap<String, String> before = new HashMap<>();
+            before.put("LD_LIBRARY_PATH", "/stale");
+            TermuxShellEnvironment.applyCloneEnvironment(before, tmpPrefix.getAbsolutePath());
+            assertEquals(tmpPrefix.getAbsolutePath() + "/lib", before.get("LD_LIBRARY_PATH"));
+
+            assertTrue(etcDir.mkdirs());
+            java.nio.file.Files.write(marker.toPath(), "1\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            HashMap<String, String> after = new HashMap<>();
+            after.put("LD_LIBRARY_PATH", "/stale");
+            TermuxShellEnvironment.applyCloneEnvironment(after, tmpPrefix.getAbsolutePath());
+            assertFalse(after.containsKey("LD_LIBRARY_PATH"));
+        } finally {
+            marker.delete();
+            etcDir.delete();
+            tmpPrefix.delete();
+        }
+    }
+
+    @Test
     public void buildAmShimScript_routesThroughTermuxAmSocketAndRewritesMainAppTargets() throws Exception {
         String script = TermuxInstaller.buildAmShimScript(PKG, PREFIX);
         assertTrue(script.contains(TermuxInstaller.GHOSTTY_AM_SHIM_MARKER));

@@ -198,4 +198,119 @@ if grep -q "Package: neovim" "${ADMIN}/status"; then
 fi
 ok "--remove pkg:${arch} strips :arch, emits 3 events, preserves keepme"
 
+# 13. Real ELF DT_RUNPATH -> $ORIGIN rewrite during .deb unpack + --patch-runpath
+READELF="$(command -v readelf || command -v llvm-readelf || true)"
+[[ -n "${READELF}" ]] || fail "neither readelf nor llvm-readelf found"
+
+mkdir -p "${TMP}/elfsrc" "${PREFIX}/lib" "${PREFIX}/libexec/sub"
+cat > "${TMP}/elfsrc/liborigtest.c" <<'EOF'
+int origtest_val(void) { return 77; }
+EOF
+cat > "${TMP}/elfsrc/hello.c" <<'EOF'
+#include <stdio.h>
+extern int origtest_val(void);
+int main(void) {
+    printf("ORIGIN_OK=%d\n", origtest_val());
+    return 0;
+}
+EOF
+"${CC}" -shared -fPIC -Wl,-soname,liborigtest.so \
+  -Wl,-rpath,/data/data/com.termux/files/usr/lib -Wl,--enable-new-dtags \
+  "${TMP}/elfsrc/liborigtest.c" -o "${TMP}/elfsrc/liborigtest.so"
+"${CC}" "${TMP}/elfsrc/hello.c" -L"${TMP}/elfsrc" -lorigtest \
+  -Wl,-rpath,/data/data/com.termux/files/usr/lib -Wl,--enable-new-dtags \
+  -o "${TMP}/elfsrc/hello"
+"${CC}" "${TMP}/elfsrc/hello.c" -L"${TMP}/elfsrc" -lorigtest \
+  -Wl,-rpath,/data/data/com.termux/files/usr/lib:/data/data/com.termux/files/usr/lib:/data/data/com.termux/files/usr/lib/sub \
+  -Wl,--enable-new-dtags \
+  -o "${TMP}/elfsrc/tool"
+
+python3 - "${TMP}/debs/origtest_1.0.deb" "${arch}" "${TMP}/elfsrc" <<'PY'
+import io, os, sys, tarfile, time
+
+deb_path, arch, src_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def ar_member(name: str, data: bytes) -> bytes:
+    hdr = f"{name:<16}{int(time.time()):<12}{0:<6}{0:<6}{'100644':<8}{len(data):<10}`\n".encode("ascii")
+    pad = b"\n" if len(data) % 2 == 1 else b""
+    return hdr + data + pad
+
+ctrl_buf = io.BytesIO()
+with tarfile.open(fileobj=ctrl_buf, mode="w:gz") as tf:
+    ctrl = (
+        f"Package: origtest\nVersion: 1.0\nArchitecture: {arch}\n"
+        "Maintainer: test\nDescription: real ELF runpath test\n"
+    ).encode("utf-8")
+    ti = tarfile.TarInfo("./control")
+    ti.size = len(ctrl)
+    ti.mode = 0o644
+    tf.addfile(ti, io.BytesIO(ctrl))
+
+data_buf = io.BytesIO()
+with tarfile.open(fileobj=data_buf, mode="w:gz") as tf:
+    for rel, fn, mode in [
+        ("bin/hello", "hello", 0o755),
+        ("lib/liborigtest.so", "liborigtest.so", 0o755),
+    ]:
+        data = open(os.path.join(src_dir, fn), "rb").read()
+        ti = tarfile.TarInfo("./data/data/com.termux/files/usr/" + rel)
+        ti.size = len(data)
+        ti.mode = mode
+        tf.addfile(ti, io.BytesIO(data))
+
+with open(deb_path, "wb") as f:
+    f.write(b"!<arch>\n" + ar_member("debian-binary", b"2.0\n")
+            + ar_member("control.tar.gz", ctrl_buf.getvalue())
+            + ar_member("data.tar.gz", data_buf.getvalue()))
+PY
+
+"${BIN}" --admindir="${ADMIN}" --unpack "${TMP}/debs/origtest_1.0.deb" >/dev/null
+
+hello_rp="$("${READELF}" -d "${PREFIX}/bin/hello" | grep -E 'RUNPATH|RPATH')"
+lib_rp="$("${READELF}" -d "${PREFIX}/lib/liborigtest.so" | grep -E 'RUNPATH|RPATH')"
+echo "${hello_rp}" | grep -q '\$ORIGIN/\.\./lib' || fail "bin/hello RUNPATH unexpected: ${hello_rp}"
+if echo "${hello_rp}" | grep -q '/data/data/com\.termux/files/usr/lib'; then
+  fail "bin/hello still references com.termux/files/usr/lib: ${hello_rp}"
+fi
+echo "${lib_rp}" | grep -q '\$ORIGIN' || fail "lib/liborigtest.so RUNPATH unexpected: ${lib_rp}"
+if echo "${lib_rp}" | grep -q '/data/data/com\.termux/files/usr/lib'; then
+  fail "lib/liborigtest.so still references com.termux/files/usr/lib: ${lib_rp}"
+fi
+out="$(env -u LD_LIBRARY_PATH "${PREFIX}/bin/hello")"
+[[ "${out}" == "ORIGIN_OK=77" ]] || fail "env -u LD_LIBRARY_PATH bin/hello returned: ${out}"
+ok "unpack rewrites real ELF DT_RUNPATH to \$ORIGIN and runs without LD_LIBRARY_PATH"
+
+# 14. --patch-runpath handles nested dirs, deduplicates repeated RUNPATH, rewrites subdirs, and is idempotent
+cp "${TMP}/elfsrc/tool" "${PREFIX}/libexec/sub/tool"
+chmod 755 "${PREFIX}/libexec/sub/tool"
+patch_out1="$("${BIN}" --patch-runpath "${PREFIX}")"
+echo "${patch_out1}" | grep -q "Patched 1 ELF RUNPATH entries" || fail "unexpected patch_out1: ${patch_out1}"
+tool_rp="$("${READELF}" -d "${PREFIX}/libexec/sub/tool" | grep -E 'RUNPATH|RPATH')"
+echo "${tool_rp}" | grep -q '\$ORIGIN/\.\./\.\./lib:\$ORIGIN/\.\./\.\./lib/sub' || fail "libexec/sub/tool RUNPATH unexpected: ${tool_rp}"
+if echo "${tool_rp}" | grep -q '/data/data/com\.termux/files/usr/lib'; then
+  fail "libexec/sub/tool still references com.termux/files/usr/lib: ${tool_rp}"
+fi
+tool_out="$(env -u LD_LIBRARY_PATH "${PREFIX}/libexec/sub/tool")"
+[[ "${tool_out}" == "ORIGIN_OK=77" ]] || fail "env -u LD_LIBRARY_PATH libexec/sub/tool returned: ${tool_out}"
+patch_out2="$("${BIN}" --patch-runpath "${PREFIX}")"
+echo "${patch_out2}" | grep -q "Patched 0 ELF RUNPATH entries" || fail "expected idempotent 0 on second run, got: ${patch_out2}"
+ok "--patch-runpath handles nested dirs, dedup + subdir rewrite, and idempotency"
+
+# 15. --patch-runpath breaks hardlinks safely when patching across depths
+cp "${TMP}/elfsrc/hello" "${PREFIX}/bin/hl_bin"
+chmod 755 "${PREFIX}/bin/hl_bin"
+if ln "${PREFIX}/bin/hl_bin" "${PREFIX}/libexec/sub/hl_sub" 2>/dev/null; then
+  patch_hl="$("${BIN}" --patch-runpath "${PREFIX}")"
+  echo "${patch_hl}" | grep -q "Patched 2 ELF RUNPATH entries" || fail "unexpected patch_hl: ${patch_hl}"
+  hl1_rp="$("${READELF}" -d "${PREFIX}/bin/hl_bin" | grep -E 'RUNPATH|RPATH')"
+  hl2_rp="$("${READELF}" -d "${PREFIX}/libexec/sub/hl_sub" | grep -E 'RUNPATH|RPATH')"
+  echo "${hl1_rp}" | grep -q '\$ORIGIN/\.\./lib' || fail "hl_bin RUNPATH unexpected: ${hl1_rp}"
+  echo "${hl2_rp}" | grep -q '\$ORIGIN/\.\./\.\./lib' || fail "hl_sub RUNPATH unexpected: ${hl2_rp}"
+  [[ "$(env -u LD_LIBRARY_PATH "${PREFIX}/bin/hl_bin")" == "ORIGIN_OK=77" ]] || fail "hl_bin failed without LD_LIBRARY_PATH"
+  [[ "$(env -u LD_LIBRARY_PATH "${PREFIX}/libexec/sub/hl_sub")" == "ORIGIN_OK=77" ]] || fail "hl_sub failed without LD_LIBRARY_PATH"
+  ok "--patch-runpath breaks hardlinks cleanly across depths"
+else
+  echo "  [INFO] skipping hardlink test (SELinux/filesystem denied link)"
+fi
+
 echo "==> ALL ${PASS} dpkg-ghostty C tests PASSED"

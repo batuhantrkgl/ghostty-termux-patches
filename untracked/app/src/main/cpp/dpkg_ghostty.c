@@ -10,11 +10,13 @@
 
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -160,6 +162,322 @@ static bool write_text_relocated(int out, const char *data, size_t len) {
             return false;
     }
     return true;
+}
+
+/* Compute $ORIGIN-based relative path from <prefix>/<rel_path> to <prefix>/lib.
+ * e.g. bin/git -> "$ORIGIN/../lib", lib/libfoo.so -> "$ORIGIN",
+ *      lib/apt/methods/https -> "$ORIGIN/../..", libexec/nvim/nvim -> "$ORIGIN/../../lib". */
+static bool compute_origin_lib_rel(const char *rel_path, char *out, size_t out_sz) {
+    if (!rel_path || !rel_path[0]) return false;
+    while (*rel_path == '/') rel_path++;
+    int depth = 0;
+    for (const char *p = rel_path; *p; p++) {
+        if (*p == '/') depth++;
+    }
+    if (depth <= 0) return false;
+    bool in_lib = (strncmp(rel_path, "lib/", 4) == 0);
+    int up = in_lib ? (depth - 1) : depth;
+    if (snprintf(out, out_sz, "$ORIGIN") >= (int)out_sz) return false;
+    for (int i = 0; i < up; i++) {
+        size_t cur = strlen(out);
+        if (cur + 4 >= out_sz) return false;
+        strcat(out, "/..");
+    }
+    if (!in_lib) {
+        size_t cur = strlen(out);
+        if (cur + 5 >= out_sz) return false;
+        strcat(out, "/lib");
+    }
+    return true;
+}
+
+typedef struct {
+    uint64_t vaddr;
+    uint64_t offset;
+    uint64_t filesz;
+} LoadSeg;
+
+static bool vaddr_to_off(const LoadSeg *segs, int nsegs, uint64_t vaddr, uint64_t *off_out) {
+    for (int i = 0; i < nsegs; i++) {
+        if (vaddr >= segs[i].vaddr && vaddr < segs[i].vaddr + segs[i].filesz) {
+            *off_out = segs[i].offset + (vaddr - segs[i].vaddr);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Rebuild colon-separated RUNPATH replacing OLD_PREFIX "/lib" with origin_rep (deduped).
+ * Returns false if unchanged or if replacement does not fit in old_len. */
+static bool rewrite_runpath_value(const char *old_val, size_t old_len,
+                                  const char *origin_rep, char *new_val, size_t new_cap) {
+    const char *needle = OLD_PREFIX "/lib";
+    size_t nlen = strlen(needle);
+    bool changed = false;
+    bool emitted_origin = false;
+    new_val[0] = '\0';
+    size_t pos = 0;
+    while (pos <= old_len) {
+        const char *start = old_val + pos;
+        const char *colon = memchr(start, ':', old_len - pos);
+        size_t tlen = colon ? (size_t)(colon - start) : (old_len - pos);
+        const char *tok = start;
+        size_t tok_len = tlen;
+        char sub_buf[512];
+        if (tlen == nlen && memcmp(start, needle, nlen) == 0) {
+            changed = true;
+            if (emitted_origin) {
+                tok = NULL;
+            } else {
+                tok = origin_rep;
+                tok_len = strlen(origin_rep);
+                emitted_origin = true;
+            }
+        } else if (tlen > nlen && memcmp(start, needle, nlen) == 0 && start[nlen] == '/') {
+            int written = snprintf(sub_buf, sizeof(sub_buf), "%s%.*s",
+                                   origin_rep, (int)(tlen - nlen), start + nlen);
+            if (written <= 0 || written >= (int)sizeof(sub_buf)) return false;
+            changed = true;
+            tok = sub_buf;
+            tok_len = (size_t)written;
+        } else if (tlen == strlen(origin_rep) && memcmp(start, origin_rep, tlen) == 0) {
+            emitted_origin = true;
+        }
+        if (tok && tok_len > 0) {
+            size_t cur = strlen(new_val);
+            if (cur > 0) {
+                if (cur + 1 >= new_cap) return false;
+                new_val[cur++] = ':';
+                new_val[cur] = '\0';
+            }
+            if (cur + tok_len >= new_cap) return false;
+            memcpy(new_val + cur, tok, tok_len);
+            new_val[cur + tok_len] = '\0';
+        }
+        if (!colon) break;
+        pos = (size_t)(colon - old_val) + 1;
+    }
+    return changed && strlen(new_val) <= old_len;
+}
+
+/* Patch DT_RUNPATH / DT_RPATH in-place inside .dynstr to $ORIGIN-relative lib path.
+ * Avoids LD_LIBRARY_PATH so system libraries (e.g. libsqlite.so) are never hijacked by Termux libs. */
+static bool patch_elf_runpath(const char *path, const char *rel_path, mode_t mode) {
+    char origin_rep[256];
+    if (!compute_origin_lib_rel(rel_path, origin_rep, sizeof(origin_rep))) return false;
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 64) {
+        close(fd);
+        return false;
+    }
+    uint64_t fsz = (uint64_t)st.st_size;
+    bool is_hardlinked = (st.st_nlink > 1);
+    unsigned char ehdr[64];
+    if (read(fd, ehdr, 64) != 64 || memcmp(ehdr, "\x7f""ELF", 4) != 0 || ehdr[EI_DATA] != ELFDATA2LSB) {
+        close(fd);
+        return false;
+    }
+
+    int eiclass = ehdr[EI_CLASS];
+    uint64_t phoff = 0, dyn_off = 0, dyn_sz = 0;
+    uint16_t phentsz = 0, phnum = 0;
+    if (eiclass == ELFCLASS64) {
+        const Elf64_Ehdr *eh = (const Elf64_Ehdr *)ehdr;
+        phoff = eh->e_phoff; phentsz = eh->e_phentsize; phnum = eh->e_phnum;
+    } else if (eiclass == ELFCLASS32) {
+        const Elf32_Ehdr *eh = (const Elf32_Ehdr *)ehdr;
+        phoff = eh->e_phoff; phentsz = eh->e_phentsize; phnum = eh->e_phnum;
+    } else {
+        close(fd);
+        return false;
+    }
+    if (phnum == 0 || phnum > 128 || phoff + (uint64_t)phnum * phentsz > fsz) {
+        close(fd);
+        return false;
+    }
+
+    LoadSeg segs[64];
+    int nsegs = 0;
+    for (uint16_t i = 0; i < phnum; i++) {
+        unsigned char phbuf[64];
+        if (phentsz > sizeof(phbuf) || pread(fd, phbuf, phentsz, (off_t)(phoff + (uint64_t)i * phentsz)) != phentsz) {
+            close(fd);
+            return false;
+        }
+        uint32_t ptype = 0;
+        uint64_t poff = 0, pvaddr = 0, pfilesz = 0;
+        if (eiclass == ELFCLASS64) {
+            const Elf64_Phdr *ph = (const Elf64_Phdr *)phbuf;
+            ptype = ph->p_type; poff = ph->p_offset; pvaddr = ph->p_vaddr; pfilesz = ph->p_filesz;
+        } else {
+            const Elf32_Phdr *ph = (const Elf32_Phdr *)phbuf;
+            ptype = ph->p_type; poff = ph->p_offset; pvaddr = ph->p_vaddr; pfilesz = ph->p_filesz;
+        }
+        if (ptype == PT_LOAD && nsegs < 64) {
+            segs[nsegs].vaddr = pvaddr;
+            segs[nsegs].offset = poff;
+            segs[nsegs].filesz = pfilesz;
+            nsegs++;
+        } else if (ptype == PT_DYNAMIC && dyn_sz == 0) {
+            dyn_off = poff;
+            dyn_sz = pfilesz;
+        }
+    }
+    if (dyn_sz == 0 || dyn_off + dyn_sz > fsz || dyn_sz > 1024 * 1024) {
+        close(fd);
+        return false;
+    }
+
+    unsigned char *dyn = malloc((size_t)dyn_sz);
+    if (!dyn) { close(fd); return false; }
+    if (pread(fd, dyn, (size_t)dyn_sz, (off_t)dyn_off) != (ssize_t)dyn_sz) {
+        free(dyn); close(fd); return false;
+    }
+
+    uint64_t strtab_vaddr = 0, strsz = 0;
+    uint64_t rp_offs[8];
+    int nrp = 0;
+    uint64_t other_offs[256];
+    int nother = 0;
+    size_t ent_sz = (eiclass == ELFCLASS64) ? sizeof(Elf64_Dyn) : sizeof(Elf32_Dyn);
+    for (size_t o = 0; o + ent_sz <= (size_t)dyn_sz; o += ent_sz) {
+        int64_t tag = 0;
+        uint64_t val = 0;
+        if (eiclass == ELFCLASS64) {
+            const Elf64_Dyn *d = (const Elf64_Dyn *)(dyn + o);
+            tag = d->d_tag; val = d->d_un.d_val;
+        } else {
+            const Elf32_Dyn *d = (const Elf32_Dyn *)(dyn + o);
+            tag = d->d_tag; val = d->d_un.d_val;
+        }
+        if (tag == DT_NULL) break;
+        if (tag == DT_STRTAB) strtab_vaddr = val;
+        else if (tag == DT_STRSZ) strsz = val;
+        else if ((tag == DT_RUNPATH || tag == DT_RPATH) && nrp < 8) rp_offs[nrp++] = val;
+        else if ((tag == DT_NEEDED || tag == DT_SONAME) && nother < 256) other_offs[nother++] = val;
+    }
+    free(dyn);
+
+    uint64_t strtab_off = 0;
+    if (nrp == 0 || strsz == 0 || strsz > 16 * 1024 * 1024 ||
+        !vaddr_to_off(segs, nsegs, strtab_vaddr, &strtab_off) ||
+        strtab_off + strsz > fsz) {
+        close(fd);
+        return false;
+    }
+
+    /* Collect in-place patches to apply */
+    uint64_t patch_file_off[8];
+    char patch_bytes[8][512];
+    size_t patch_len[8];
+    int npatch = 0;
+
+    for (int i = 0; i < nrp; i++) {
+        uint64_t ro = rp_offs[i];
+        if (ro >= strsz) continue;
+        size_t max_read = (size_t)((strsz - ro) < 511 ? (strsz - ro) : 511);
+        char old_val[512];
+        if (pread(fd, old_val, max_read, (off_t)(strtab_off + ro)) != (ssize_t)max_read) continue;
+        old_val[max_read] = '\0';
+        size_t old_len = strlen(old_val);
+        if (old_len == 0 || strstr(old_val, OLD_PREFIX "/lib") == NULL) continue;
+
+        /* Skip if another DT_NEEDED/DT_SONAME suffix-merges strictly inside this slot */
+        bool aliased = false;
+        for (int k = 0; k < nother; k++) {
+            if (other_offs[k] > ro && other_offs[k] <= ro + old_len) {
+                aliased = true;
+                break;
+            }
+        }
+        if (aliased) continue;
+
+        char new_val[512];
+        if (!rewrite_runpath_value(old_val, old_len, origin_rep, new_val, sizeof(new_val))) continue;
+        memset(patch_bytes[npatch], 0, old_len);
+        memcpy(patch_bytes[npatch], new_val, strlen(new_val));
+        patch_file_off[npatch] = strtab_off + ro;
+        patch_len[npatch] = old_len;
+        npatch++;
+    }
+    close(fd);
+    if (npatch == 0) return false;
+
+    if (!is_hardlinked) {
+        int wfd = open(path, O_RDWR);
+        if (wfd >= 0) {
+            bool ok = true;
+            for (int i = 0; i < npatch; i++) {
+                if (pwrite(wfd, patch_bytes[i], patch_len[i], (off_t)patch_file_off[i]) != (ssize_t)patch_len[i]) {
+                    ok = false;
+                    break;
+                }
+            }
+            close(wfd);
+            return ok;
+        }
+        if (errno != ETXTBSY) return false;
+    }
+
+    /* Executable currently running (e.g. bash) or hardlinked: copy, patch, chmod, and atomic rename. */
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof(tmp), "%s.ghostty-rp.%d", path, (int)getpid());
+    int in = open(path, O_RDONLY);
+    if (in < 0) return false;
+    int out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode & 07777);
+    if (out < 0) { close(in); return false; }
+    char buf[16384];
+    ssize_t r;
+    bool ok = true;
+    while ((r = read(in, buf, sizeof(buf))) > 0) {
+        if (write(out, buf, (size_t)r) != r) { ok = false; break; }
+    }
+    close(in);
+    if (r < 0) ok = false;
+    if (ok) {
+        for (int i = 0; i < npatch; i++) {
+            if (pwrite(out, patch_bytes[i], patch_len[i], (off_t)patch_file_off[i]) != (ssize_t)patch_len[i]) {
+                ok = false;
+                break;
+            }
+        }
+    }
+    fchmod(out, mode & 07777);
+    close(out);
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return false;
+    }
+    return true;
+}
+
+static int patch_runpath_tree(const char *root, const char *rel) {
+    char dir_path[PATH_MAX];
+    if (rel[0]) snprintf(dir_path, sizeof(dir_path), "%s/%s", root, rel);
+    else snprintf(dir_path, sizeof(dir_path), "%s", root);
+    DIR *d = opendir(dir_path);
+    if (!d) return 0;
+    int patched = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
+        char child_rel[PATH_MAX], full[PATH_MAX];
+        if (rel[0]) snprintf(child_rel, sizeof(child_rel), "%s/%s", rel, ent->d_name);
+        else snprintf(child_rel, sizeof(child_rel), "%s", ent->d_name);
+        snprintf(full, sizeof(full), "%s/%s", root, child_rel);
+        struct stat st;
+        if (lstat(full, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            patched += patch_runpath_tree(root, child_rel);
+        } else if (S_ISREG(st.st_mode)) {
+            if (patch_elf_runpath(full, child_rel, st.st_mode)) patched++;
+        }
+    }
+    closedir(d);
+    return patched;
 }
 
 /* Copy regular file, rewriting com.termux paths in text/script files (never binaries). */
@@ -400,6 +718,7 @@ static bool relocate_tree(const char *src_root, const char *rel, FILE *list_fp) 
             }
         } else if (S_ISREG(st.st_mode)) {
             if (copy_file_relocated(src_path, dst_path, st.st_mode)) {
+                patch_elf_runpath(dst_path, child_rel, st.st_mode);
                 if (list_fp) fprintf(list_fp, "%s\n", dst_path);
             }
         }
@@ -734,7 +1053,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    enum { CMD_NONE, CMD_UNPACK, CMD_CONFIGURE, CMD_REMOVE, CMD_SET_SELECTIONS, CMD_GET_SELECTIONS } cmd = CMD_NONE;
+    enum { CMD_NONE, CMD_UNPACK, CMD_CONFIGURE, CMD_REMOVE, CMD_SET_SELECTIONS, CMD_GET_SELECTIONS, CMD_PATCH_RUNPATH } cmd = CMD_NONE;
     bool pending = false;
     char **items = calloc((size_t)argc + 1, sizeof(char *));
     int nitems = 0;
@@ -753,6 +1072,8 @@ int main(int argc, char **argv) {
             cmd = CMD_SET_SELECTIONS;
         } else if (strcmp(a, "--get-selections") == 0) {
             cmd = CMD_GET_SELECTIONS;
+        } else if (strcmp(a, "--patch-runpath") == 0) {
+            cmd = CMD_PATCH_RUNPATH;
         } else if (strcmp(a, "--status-fd") == 0 && i + 1 < argc) {
             g_status_fd = atoi(argv[++i]);
         } else if (strncmp(a, "--status-fd=", 12) == 0) {
@@ -813,6 +1134,15 @@ int main(int argc, char **argv) {
             }
             free(all_text);
         }
+        rc = 0;
+    } else if (cmd == CMD_PATCH_RUNPATH) {
+        const char *root = (nitems > 0 && items[0][0]) ? items[0] : g_prefix;
+        const char *subdirs[] = { "bin", "lib", "libexec", "sbin", NULL };
+        int total = 0;
+        for (int i = 0; subdirs[i] != NULL; i++) {
+            total += patch_runpath_tree(root, subdirs[i]);
+        }
+        printf("Patched %d ELF RUNPATH entries in %s\n", total, root);
         rc = 0;
     }
     free(items);
