@@ -6,7 +6,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Build status](https://badge.buildkite.com/39d9cd5e777528030537c8c688f47257f70d375959e75632e2.svg?branch=main)](https://buildkite.com/batuhantrkgl/ghostty-termux)
-[![Tests](https://img.shields.io/badge/tests-139%20passing-brightgreen.svg)](https://buildkite.com/batuhantrkgl/ghostty-termux)
+[![Tests](https://img.shields.io/badge/tests-182%20JVM%20%2B%20C%20suites-brightgreen.svg)](https://buildkite.com/batuhantrkgl/ghostty-termux)
 [![Android API](https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84.svg?logo=android&logoColor=white)](https://developer.android.com)
 [![ABIs](https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20x86__64-7AA2F7.svg)](#downloads--releases)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00.svg?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/batuhantrkgl)
@@ -53,8 +53,8 @@ This repo is a **lightweight patch & overlay** on top of upstream `termux/termux
 | **Context Menu ("More")** | ✅ Grouped dark Ghostty BottomSheet | Plain stock Android popup |
 | **Extra Keys Bar** | ✅ Flat borderless, live theme-synced | Fixed dark flat buttons |
 | **Notifications** | ✅ Dual channel, `InboxStyle`, New Session action, throttled bell alerts | Single line, 2 actions |
-| **Clone Package Support** | ✅ Sets `LD_LIBRARY_PATH`, `TERMINFO`, `TERMINFO_DIRS`, `APT_CONFIG`, `bash --norc -i` | Hardcoded `/data/data/com.termux` |
-| **Automated Unit Tests** | **139 Ghostty JVM tests** across 3 modules | Upstream tests only |
+| **Clone Package Support** | ✅ Full side-by-side (`com.batuhantrkgl.ghostty`): `libghostty-compat.so` shim, `dpkg-ghostty` (`$ORIGIN` `DT_RUNPATH` + 32 MiB text relocation), `termux-am-socket` `am` shim, no global `LD_LIBRARY_PATH` | Hardcoded `/data/data/com.termux` |
+| **Automated Tests** | **182 Ghostty JVM tests** + **18 `dpkg-ghostty` C tests** + **10 `ghostty-compat` test groups** | Upstream tests only |
 
 ## Measured On-Device Performance
 
@@ -77,14 +77,14 @@ Measured live via `dumpsys gfxinfo`, `dumpsys meminfo`, and `top` on Android (AR
 
 | Channel | Status | Notes |
 |---|---|---|
-| **GitHub Releases** | ✅ Live | [`v0.1.0`](https://github.com/batuhantrkgl/ghostty-termux-patches/releases/latest) — `arm64-v8a` & `x86_64` APKs + `SHA256SUMS.txt` |
+| **GitHub Releases** | ✅ Live | [`v0.5.5`](https://github.com/batuhantrkgl/ghostty-termux-patches/releases/latest) — signed side-by-side `com.batuhantrkgl.ghostty` APKs (`arm64-v8a` & `x86_64`) + `SHA256SUMS.txt` |
 | **Obtainium** | ✅ Live | [1-tap add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/batuhantrkgl/ghostty-termux-patches) for automatic release updates |
 | **IzzyOnDroid** | Planned | Waiting on signed release keystore & side-by-side `applicationId` ([checklist](DISTRIBUTION.md)) |
 | **F-Droid** | Planned | Requires from-source `libghostty-vt` build & unique `applicationId` ([checklist](DISTRIBUTION.md)) |
 
 Tagged releases (`v*`) are built by **Buildkite** inside `ghcr.io/cirruslabs/android-sdk:35` and published to [GitHub Releases](https://github.com/batuhantrkgl/ghostty-termux-patches/releases).
 
-> **Note for v0.1.0:** Current APKs are debug-signed with package ID `com.termux`. Back up your data and uninstall stock Termux first if installed. Side-by-side builds (`com.batuhantrkgl.ghostty`) are supported via `-PtermuxPackageName=com.batuhantrkgl.ghostty` — see [DISTRIBUTION.md](DISTRIBUTION.md).
+> **Side-by-side install:** Releases are signed with package ID **`com.batuhantrkgl.ghostty`**, so Ghostty installs alongside stock Termux (`com.termux`) without conflicts. Upgrading between `v0.5.x` releases requires no data wipe — launch migrations run automatically. You can also build with a custom ID via `-PtermuxPackageName=<id>`. See [DISTRIBUTION.md](DISTRIBUTION.md).
 
 ## Screenshots
 
@@ -99,7 +99,11 @@ git checkout "$(cat ../ghostty-termux-patches/BASE_COMMIT.txt)"
 git apply ../ghostty-termux-patches/ghostty-termux.patch
 cp -a ../ghostty-termux-patches/untracked/. .
 
-# Run all 139 Ghostty unit tests across all 3 modules
+# Run C compatibility test suites (dpkg-ghostty + libghostty-compat.so)
+bash tools/test_dpkg_ghostty.sh
+bash tools/test_ghostty_compat.sh
+
+# Run all 182 Ghostty unit tests across all 3 modules
 ./gradlew :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest
 
 # Build debug APKs (arm64-v8a & x86_64)

@@ -5,7 +5,7 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 ## Repository Context
 
 - **Base repo**: `origin` points to upstream `https://github.com/termux/termux-app.git` at base commit `29e2f15`. **Do not push directly to `origin`.**
-- **Personal backup repo**: Private repo `batuhantrkgl/ghostty-termux-patches` stores:
+- **Patch & overlay repo**: Public repo `batuhantrkgl/ghostty-termux-patches` stores:
   - `BASE_COMMIT.txt` (upstream commit hash)
   - `ghostty-termux.patch` (`git diff --binary`)
   - `untracked/` (all new Ghostty files including `terminal-emulator/src/main/cpp/`)
@@ -23,15 +23,18 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 - `terminal-emulator/src/main/java/com/termux/terminal/GhosttyKeyMapper.java`
 - `terminal-view/src/main/java/com/termux/view/ITerminalRenderer.java`
 - `terminal-view/src/main/java/com/termux/view/GhosttyCanvasRenderer.java`
+- `app/src/main/cpp/dpkg_ghostty.c`
+- `app/src/main/cpp/ghostty_compat.c`
 - `app/src/main/java/com/termux/app/ghostty/GhosttyConfig.java`
 - `app/src/main/java/com/termux/app/ghostty/GhosttyConfigWriter.java`
 - `app/src/main/java/com/termux/app/ghostty/GhosttyNotificationHelper.java`
 - `app/src/main/java/com/termux/app/ghostty/GhosttySettingsBottomSheetDialog.java`
 - `app/src/main/java/com/termux/app/BootstrapBottomSheetDialog.java`
 - `app/src/main/res/layout/dialog_ghostty_settings_bottom_sheet.xml`
+- `app/src/test/java/com/termux/app/GhosttyClonePathTest.java`
 - `app/src/test/java/com/termux/app/ghostty/{GhosttyConfigTest,GhosttyConfigExtendedTest,GhosttyConfigWriterTest,GhosttyNotificationHelperTest}.java`
 - `terminal-emulator/src/test/java/com/termux/terminal/{GhosttyKeyMapperTest,GhosttyNativeAndBackendTest,GhosttyUrlAndScrollbarTest}.java`
-- `.buildkite/pipeline.yml`, `tools/ci_build.sh`
+- `.buildkite/pipeline.yml`, `tools/ci_build.sh`, `tools/test_dpkg_ghostty.sh`, `tools/test_ghostty_compat.sh`
 - `app/src/main/assets/ghostty/themes/*`
 - `app/src/main/res/layout/dialog_bootstrap_bottom_sheet.xml`
 - `app/src/main/res/drawable/{bg_*,ic_tabler_*}.xml`
@@ -47,7 +50,9 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 - `terminal-emulator/src/main/java/com/termux/terminal/TerminalSession.java`
 - `terminal-view/src/main/java/com/termux/view/TerminalRenderer.java`
 - `terminal-view/src/main/java/com/termux/view/TerminalView.java`
+- `termux-shared/src/main/java/com/termux/shared/shell/am/AmSocketServer.java`
 - `termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java`
+- `termux-shared/src/main/java/com/termux/shared/termux/shell/TermuxShellUtils.java`
 - `termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java`
 - `termux-shared/src/main/java/com/termux/shared/termux/shell/command/runner/terminal/TermuxSession.java`
 
@@ -60,7 +65,11 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 ## Standard Verification Commands (on an Android SDK host)
 
 ```sh
-# JVM unit tests (139 Ghostty tests across all 3 modules)
+# C compatibility test suites
+bash tools/test_dpkg_ghostty.sh
+bash tools/test_ghostty_compat.sh
+
+# JVM unit tests (182 Ghostty tests across all 3 modules)
 ./gradlew :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest
 
 # Debug APK build (split ABIs: arm64-v8a, x86_64)
@@ -76,4 +85,4 @@ When exporting changes back to `batuhantrkgl/ghostty-termux-patches`:
 1. Save `git rev-parse HEAD > BASE_COMMIT.txt`.
 2. Export `git diff --binary > ghostty-termux.patch` (exclude temporary/doc artifacts only if unwanted).
 3. Sync `git ls-files --others --exclude-standard` into `untracked/` preserving relative paths.
-4. Commit and push to the private `batuhantrkgl/ghostty-termux-patches` repo.
+4. Commit and push to `batuhantrkgl/ghostty-termux-patches`.

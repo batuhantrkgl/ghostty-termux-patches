@@ -26,6 +26,8 @@ These rules apply to all human and AI changes in `ghostty-termux`.
 
 ## 5. Clone Package & Upstream Diff Hygiene
 - Never assume the package name is `com.termux`. Gate Termux-clone workarounds on `!"com.termux".equals(TermuxConstants.TERMUX_PACKAGE_NAME)`.
-- Preserve `LD_LIBRARY_PATH`, `APT_CONFIG`, and `bash --norc -i` handling in `TermuxShellEnvironment.java` and `TermuxSession.java` for non-`com.termux` package IDs.
+- Keep `LD_LIBRARY_PATH` unset once `etc/.ghostty-runpath-v1` exists (`dpkg-ghostty` rewrites ELF `DT_RUNPATH`/`DT_RPATH` to `$ORIGIN`-relative paths); preserve `APT_CONFIG`, `TERMUX__PREFIX`, `TERMUX__HOME`, `LD_PRELOAD`/`GHOSTTY_COMPAT_SO`, and `termux-am-socket` `bin/am` routing.
+- In `dpkg_ghostty.c`, keep the full-buffer NUL check on text relocation (currently capped at 32 MiB) so large JS bundles (e.g. `opencode`) are relocated without corrupting binary assets.
+- In `ghostty_compat.c`, never touch `t_in_shim` or `dlsym` inside `syscall()`, `execve*`, `fexecve`, or `posix_spawn*` (use `direct_syscall()`); `vfork()` children share address space with the parent and would otherwise poison parent TLS state.
 - Keep changes to upstream `termux/termux-app` files minimal and localized; prefer putting new Ghostty code in `ghostty/` or `Ghostty*.java` files to keep rebase/patch maintenance painless.
-- **Never push** to upstream `origin` (`termux/termux-app.git`). Push backups only to the private `batuhantrkgl/ghostty-termux-patches` repository.
+- **Never push** to upstream `origin` (`termux/termux-app.git`). Push overlay updates only to `batuhantrkgl/ghostty-termux-patches`.

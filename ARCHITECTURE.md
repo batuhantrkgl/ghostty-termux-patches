@@ -42,7 +42,9 @@ flowchart LR
 | **Command Palette & Profiles** | `app/src/main/java/com/termux/app/ghostty/GhosttyCommandPaletteDialog.java`, `GhosttyFuzzyMatcher.java`, `GhosttyProfiles.java` | Fuzzy search across actions, themes, sessions, and tab-delimited SSH/quick-command profiles (`~/.config/ghostty/profiles.conf`). |
 | **In-terminal Find** | `app/src/main/java/com/termux/app/ghostty/GhosttyFindDialog.java` | Case-insensitive grid search with match stepping (`↑`/`↓`) and 1-tap line copy backed by `GhosttyTerminalBackend.findMatches(...)`. |
 | **Sessions & More sheets** | `app/src/main/java/com/termux/app/ghostty/GhosttySessionsBottomSheetDialog.java` & `GhosttyMoreBottomSheetDialog.java` | Replace legacy left-edge swipe drawer (fixing Android back-gesture conflicts) and stock context menu. |
-| **Unit tests** | `app/src/test/java/com/termux/app/ghostty/*Test.java`, `terminal-emulator/src/test/java/com/termux/terminal/Ghostty*Test.java`, `terminal-view/src/test/java/com/termux/view/GhosttyGlMathTest.java` | **139 JVM unit tests** across all 3 modules covering config parsing/writing, theme palette, fuzzy matching, profiles, key mapping, native ABI invariants, notifications, URL extraction, find matching, and GL math. |
+| **Clone compatibility shim** | `app/src/main/cpp/ghostty_compat.c` | `LD_PRELOAD` library (`libghostty-compat.so`) redirecting hardcoded `/data/data/com.termux` paths, relative `dirfd` lookups, `AF_UNIX` sockets, `dlopen`, `exec*`/`posix_spawn`, and direct `syscall()` (`statx`/`openat`/etc.) without poisoning `vfork()` parent state. |
+| **Clone `dpkg` replacement** | `app/src/main/cpp/dpkg_ghostty.c` | Zero-server C `dpkg` (`libdpkg-ghostty.so`) that unpacks Termux `.deb`s into `$PREFIX`, rewrites text/JS files up to 32 MiB (full-buffer NUL check) and `--relocate-text [dir]`, and rewrites ELF `DT_RUNPATH`/`DT_RPATH` to `$ORIGIN`-relative paths during unpack and via `--patch-runpath [dir]`. |
+| **Unit & C tests** | `app/src/test/java/com/termux/app/GhosttyClonePathTest.java`, `app/src/test/java/com/termux/app/ghostty/*Test.java`, `terminal-emulator/src/test/java/com/termux/terminal/Ghostty*Test.java`, `terminal-view/src/test/java/com/termux/view/GhosttyGlMathTest.java`, `tools/test_dpkg_ghostty.sh`, `tools/test_ghostty_compat.sh` | **182 JVM unit tests** across all 3 modules plus **18 `dpkg-ghostty` C tests**, **10 `ghostty-compat` `LD_PRELOAD` test groups**, and a `coreutils mkdir -p + cp` regression test. |
 
 ## JNI Render Snapshot Contract
 
@@ -74,18 +76,24 @@ If a callback runs on a thread not attached to the JVM, `ghostty_jni.cpp` attach
 
 ## Clone Package Compatibility Layer
 
-Building with `-PtermuxPackageName=<custom.id>` lets Ghostty install alongside stock Termux (`com.termux`). Key adaptations:
+Building with `-PtermuxPackageName=<custom.id>` (release default: `com.batuhantrkgl.ghostty`) lets Ghostty install alongside stock Termux (`com.termux`) while remaining compatible with standard Termux packages and commands:
 
 - **`app/build.gradle` & `termux-shared/build.gradle`**: Expose `termuxPackageName` as `applicationId`, `manifestPlaceholders.TERMUX_PACKAGE_NAME`, and `BuildConfig.TERMUX_PACKAGE_NAME` (app display name set to `"Ghostty"`).
-- **`TermuxShellEnvironment.java`**: When `TERMUX_PACKAGE_NAME != "com.termux"`, sets `LD_LIBRARY_PATH` to `TERMUX_LIB_PREFIX_DIR_PATH` (because stock binaries' `DT_RUNPATH` hardcodes `/data/data/com.termux`), sets `TERMINFO` and `TERMINFO_DIRS` to `TERMUX_PREFIX_DIR_PATH/share/terminfo` (fixing `clear` / `ncurses`), plus `APT_CONFIG`, `PS1`, and `HISTCONTROL`.
-- **`TermuxSession.java`**: Ensures `workingDirectory` exists, bypasses stock `login` binary (which hardcodes `/data/data/com.termux/files/usr`), and launches `bash --norc -i` to avoid `Permission denied` on the compiled-in `SYS_BASHRC`.
+- **`libghostty-compat.so` (`app/src/main/cpp/ghostty_compat.c`)**: `LD_PRELOAD` shim translating `/data/data/com.termux` references across libc file/dir/stat/link/temp/chdir/`AF_UNIX`/`dlopen`/`exec*`/`posix_spawn` APIs, including relative `dirfd` resolution (e.g. `coreutils mkdir -p`), inline `direct_syscall()` paths so `vfork()` children never corrupt parent TLS state, and generic `syscall()` interception (e.g. Bun/Zig `SYS_statx` with `(uint32_t)AT_FDCWD`).
+- **`dpkg-ghostty` (`app/src/main/cpp/dpkg_ghostty.c`)**: Zero-server C `dpkg` replacement shipped as `libdpkg-ghostty.so`:
+  - Rewrites hardcoded `com.termux` paths in symlinks and NUL-free text/script/JS bundles up to **32 MiB** (full-buffer NUL check prevents corrupting binaries with ASCII headers).
+  - Rewrites ELF `DT_RUNPATH`/`DT_RPATH` entries in-place inside `.dynstr` to `$ORIGIN`-relative paths (deduplicates repeated tokens, supports `$PREFIX/lib/<subdir>`, guards against `.dynstr` suffix-aliasing, and handles `ETXTBSY`/hardlinks via temp copy + atomic `rename`).
+  - Exposes `--patch-runpath [dir]` and `--relocate-text [dir]` so existing installs migrate cleanly without wiping data (skipping already-relocated destination prefixes for idempotency).
+- **`TermuxShellEnvironment.java`**: Exports `SHELL`, `TERMUX__PREFIX`, `TERMUX__HOME`, `LD_PRELOAD`/`GHOSTTY_COMPAT_SO`, `APT_CONFIG`, TLS/terminfo/`VIMRUNTIME`/`TMUX_TMPDIR`/`GIT_*`/`PKG_CONFIG_PATH` overrides. Once `etc/.ghostty-runpath-v1` exists, leaves **`LD_LIBRARY_PATH` unset** (matching stock Termux) so Termux's OpenSSL 4 `libcrypto.so` never hijacks Android system libraries (e.g. `/system/lib64/libsqlite.so` in `fastfetch`).
+- **`TermuxInstaller.java`**: Writes `apt.conf`, installs a `bin/am` shim that rewrites main-app targets and routes through `termux-am-socket` (avoiding `SecurityException` from `am.apk`'s hardcoded `callingPackage="com.termux"`), patches `bin/login` to preserve `GHOSTTY_COMPAT_SO`, and runs one-shot `--patch-runpath` (`etc/.ghostty-runpath-v1`) and `--relocate-text` (`etc/.ghostty-text-reloc-v1`) migrations on launch.
+- **`TermuxSession.java`**: Launches `bash -i` when `libghostty-compat.so` is present (allowing normal bashrc/profile loading) and falls back to `bash --norc -i` otherwise.
 
 ## Native & App Build Pipeline
 
 - **Supported ABIs**: `arm64-v8a` and `x86_64` only (`minSdkVersion 24`, `compileSdkVersion 36`, `targetSdkVersion 28`, `ndkVersion 27.3.13750724`).
 - **Prebuilt `libghostty-vt.a`**: Built via `ghostty-vt-android/build_libghostty_vt.sh` using Zig `0.17.0` (`-Demit-lib-vt -Dcpu=baseline -Doptimize=ReleaseFast`) and NDK `27.3.13750724`.
 - **Android APK build**: Uses Gradle + CMake (`terminal-emulator/src/main/cpp/CMakeLists.txt`). Split APKs enabled for `arm64-v8a` and `x86_64` (`universalApk false`).
-- **Buildkite CI**: Pipeline `batuhantrkgl/ghostty-termux` (`.buildkite/pipeline.yml` + `tools/ci_build.sh`) clones `termux/termux-app` at `BASE_COMMIT.txt`, applies `ghostty-termux.patch` and `untracked/`, runs `:terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest` and `:app:assembleDebug` (or `:app:assembleRelease` when `RELEASE_BUILD=1`) inside `ghcr.io/cirruslabs/android-sdk:35`, and uploads `dist/*.apk`.
+- **Buildkite CI**: Pipeline `batuhantrkgl/ghostty-termux` (`.buildkite/pipeline.yml` + `tools/ci_build.sh`) clones `termux/termux-app` at `BASE_COMMIT.txt`, applies `ghostty-termux.patch` and `untracked/`, runs `tools/test_dpkg_ghostty.sh`, `tools/test_ghostty_compat.sh`, NDK/ELF/16 KB page-size checks, `:terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest`, and `:app:assembleDebug` (or signed `:app:assembleRelease` when `RELEASE_BUILD=1`) inside `ghcr.io/cirruslabs/android-sdk:35`, and publishes `dist/*.apk` + `SHA256SUMS.txt`.
 
 ## Performance Characteristics (Measured On-Device)
 
