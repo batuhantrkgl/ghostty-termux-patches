@@ -815,3 +815,46 @@ if [[ ! -f "${DST_HOME}/.termux/test.properties" || -e "${SRC_DATA}/files/home/.
   exit 1
 fi
 echo "  [PASS] coreutils mkdir -p (relative chdir/mkdir) + cp regression test"
+
+# Standard Unix shebang fallback regression test (mirrors `#!/usr/bin/env node` on Android where /usr/bin/env doesn't exist).
+HOST_SH="$(command -v sh)"
+cat > "${DST_PREFIX}/bin/ghostty-fake-env" <<EOF
+#!${HOST_SH}
+echo "FAKE_ENV_OK:\$*"
+EOF
+chmod 755 "${DST_PREFIX}/bin/ghostty-fake-env"
+cat > "${TMP}/unix_sb.sh" <<'EOF'
+#!/usr/local/bin/ghostty-fake-env optarg1
+echo unused
+EOF
+chmod 755 "${TMP}/unix_sb.sh"
+sb_out="$(LD_PRELOAD="${SHIM}" \
+  GHOSTTY_COMPAT_SO="${SHIM}" \
+  GHOSTTY_COMPAT_SRC_PREFIX="${SRC_PREFIX}" \
+  PREFIX="${DST_PREFIX}" \
+  HOME="${DST_HOME}" \
+  "${HOST_SH}" -c '"$1" arg2' _ "${TMP}/unix_sb.sh")"
+if [[ "${sb_out}" != "FAKE_ENV_OK:optarg1 ${TMP}/unix_sb.sh arg2" ]]; then
+  echo "FAIL: Unix shebang rewrite unexpected output: ${sb_out}" >&2
+  exit 1
+fi
+# On Android (where /usr/bin/env does not exist), also verify real `#!/usr/bin/env` -> $PREFIX/bin/env!
+if [[ ! -x /usr/bin/env && -x "$(command -v env)" ]]; then
+  ln -sf "$(command -v env)" "${DST_PREFIX}/bin/env"
+  cat > "${TMP}/real_env_sb.sh" <<'EOF'
+#!/usr/bin/env sh
+echo "REAL_ENV_OK:$1"
+EOF
+  chmod 755 "${TMP}/real_env_sb.sh"
+  renv_out="$(LD_PRELOAD="${SHIM}" \
+    GHOSTTY_COMPAT_SO="${SHIM}" \
+    GHOSTTY_COMPAT_SRC_PREFIX="${SRC_PREFIX}" \
+    PREFIX="${DST_PREFIX}" \
+    HOME="${DST_HOME}" \
+    "${HOST_SH}" -c '"$1" nextdev' _ "${TMP}/real_env_sb.sh")"
+  if [[ "${renv_out}" != "REAL_ENV_OK:nextdev" ]]; then
+    echo "FAIL: /usr/bin/env shebang rewrite unexpected output: ${renv_out}" >&2
+    exit 1
+  fi
+fi
+echo "  [PASS] Unix shebang fallback (#!/usr/local/bin/* & #!/usr/bin/env -> \$PREFIX/bin/*)"

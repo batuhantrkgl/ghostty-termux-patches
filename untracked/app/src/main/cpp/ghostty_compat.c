@@ -1635,6 +1635,31 @@ typedef struct {
     bool changed;
 } ShebangInfo;
 
+/* Map standard Unix shebangs (e.g. #!/usr/bin/env, #!/bin/sh, #!/usr/bin/node)
+ * to $PREFIX/bin/<name> when the host interpreter does not exist on Android. */
+static bool resolve_unix_shebang(const char *orig, char *out, size_t out_sz) {
+    if (!g_active || !orig || !g_prefix[0]) return false;
+    static const char *const kUnixBins[] = { "/usr/bin/", "/bin/", "/usr/local/bin/", NULL };
+    const char *name = NULL;
+    for (int i = 0; kUnixBins[i] != NULL; i++) {
+        size_t plen = c_strlen(kUnixBins[i]);
+        if (c_starts(orig, kUnixBins[i], plen) && orig[plen] != '\0' &&
+            strchr(orig + plen, '/') == NULL) {
+            name = orig + plen;
+            break;
+        }
+    }
+    if (!name) return false;
+    /* Leave real host interpreters alone when present (e.g. Linux CI). */
+    if (direct_syscall(SYS_faccessat, AT_FDCWD, (long)orig, X_OK, 0, 0, 0) == 0) return false;
+    char cand[PATH_MAX];
+    c_copy(cand, sizeof(cand), g_prefix);
+    if (!c_append(cand, sizeof(cand), "/bin/") || !c_append(cand, sizeof(cand), name)) return false;
+    if (direct_syscall(SYS_faccessat, AT_FDCWD, (long)cand, X_OK, 0, 0, 0) != 0) return false;
+    c_copy(out, out_sz, cand);
+    return true;
+}
+
 /* Returns 0 if not shebang / unchanged, 1 if rewritten, -1 on permission error (errno set). */
 static int probe_shebang(const char *path, ShebangInfo *info) {
     memset(info, 0, sizeof(*info));
@@ -1689,6 +1714,9 @@ static int probe_shebang(const char *path, ShebangInfo *info) {
     char new_interp[PATH_MAX];
     bool translated = maybe_termux_path(orig_interp) &&
                       translate_path_slow(orig_interp, new_interp, sizeof(new_interp), NULL);
+    if (!translated) {
+        translated = resolve_unix_shebang(orig_interp, new_interp, sizeof(new_interp));
+    }
     if (translated) {
         c_copy(info->interp, sizeof(info->interp), new_interp);
         info->changed = true;
