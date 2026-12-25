@@ -27,7 +27,19 @@ echo "==> Compiling ${SRC} with ${CC} (-O2 -Wall -Wextra -Werror -DGHOSTTY_COMPA
   -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-builtin \
   -fvisibility=hidden -DGHOSTTY_COMPAT_TEST \
   -Wl,-z,max-page-size=16384 -Wl,-z,relro,-z,now -Wl,--no-undefined \
+  -Wl,--exclude-libs,ALL \
   "${SRC}" -ldl -o "${SHIM}"
+
+NM_BIN="$(command -v llvm-nm || command -v nm || true)"
+if [[ -n "${NM_BIN}" ]]; then
+  leaked_rt="$("${NM_BIN}" -D --defined-only "${SHIM}" | awk '$3 ~ /^(__emutls|__aarch64|__aeabi|__clang|__clear_cache)/{print $0}' || true)"
+  if [[ -n "${leaked_rt}" ]]; then
+    echo "FAIL: ${SHIM} leaks compiler-rt/emutls symbols into .dynsym:" >&2
+    echo "${leaked_rt}" >&2
+    exit 1
+  fi
+  echo "  [PASS] no leaked compiler-rt/emutls exports in .dynsym"
+fi
 
 # Deliberately keep SRC_DATA short and DST_DATA longer to stress buffer/mk*temp safety.
 SRC_DATA="${TMP}/s/com.termux"

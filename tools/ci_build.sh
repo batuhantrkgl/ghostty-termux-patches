@@ -39,6 +39,7 @@ if [[ -x "${NDK_BIN}/aarch64-linux-android24-clang" ]]; then
           -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-builtin \
           -fvisibility=hidden \
           -Wl,-z,max-page-size=16384 -Wl,-z,relro,-z,now -Wl,--no-undefined \
+          -Wl,--exclude-libs,ALL \
           -Wl,-soname,libghostty-compat.so \
           app/src/main/cpp/ghostty_compat.c \
           -ldl \
@@ -72,6 +73,13 @@ if [[ -x "${NDK_BIN}/aarch64-linux-android24-clang" ]]; then
           fi
         done
         echo "  [OK] DT_NEEDED (${needed//$'\n'/ }): ${so}"
+        leaked_rt="$("${NDK_BIN}/llvm-nm" -D --defined-only "${so}" | awk '$3 ~ /^(__emutls|__aarch64|__aeabi|__clang|__clear_cache)/{print $0}' || true)"
+        if [[ -n "${leaked_rt}" ]]; then
+          echo "FAIL: ${so} leaks compiler-rt/emutls symbols into .dynsym:" >&2
+          echo "${leaked_rt}" >&2
+          exit 1
+        fi
+        echo "  [OK] No leaked compiler-rt/emutls exports: ${so}"
         strong_new="$("${NDK_BIN}/llvm-nm" -D --undefined-only "${so}" | awk '$1 == "U" && $2 ~ /@LIBC_(P|Q|R|S|T|U|V|W|X)$/' || true)"
         if [[ -n "${strong_new}" ]]; then
           echo "FAIL: ${so} has strong post-API-24 undefined symbols:" >&2
