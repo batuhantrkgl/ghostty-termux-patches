@@ -1727,6 +1727,102 @@ static int probe_shebang(const char *path, ShebangInfo *info) {
     return info->changed ? 1 : 0;
 }
 
+static bool is_sshd_caller(void) {
+    char comm[32];
+    int fd = (int)direct_syscall(SYS_openat, AT_FDCWD, (long)"/proc/self/comm", O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    if (fd < 0) return false;
+    ssize_t n = (ssize_t)direct_syscall(SYS_read, fd, (long)comm, (long)(sizeof(comm) - 1), 0, 0, 0);
+    direct_syscall(SYS_close, fd, 0, 0, 0, 0, 0);
+    if (n <= 0) return false;
+    while (n > 0 && (comm[n - 1] == '\n' || comm[n - 1] == '\r')) n--;
+    comm[n] = '\0';
+    return c_streq(comm, "sshd") || c_streq(comm, "sshd-session");
+}
+
+static bool has_our_so_in_preload(const char *val) {
+    if (!val) return false;
+    const char *p = val;
+    while (*p) {
+        while (*p == ':' || *p == ' ') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != ':' && *p != ' ') p++;
+        if (is_our_so_token(start, (size_t)(p - start))) return true;
+    }
+    return false;
+}
+
+/* OpenSSH sshd/sshd-session rebuilds child env from scratch, replacing LD_PRELOAD with
+ * libtermux-exec-ld-preload.so and resetting HOME to /data/data/com.termux/files/home.
+ * Restore Ghostty's compat shim & HOME for non-system child processes (e.g. login shell). */
+static char *const *build_sshd_child_env(char *const *envp,
+                                         char *preload_buf, size_t preload_sz,
+                                         char *compat_buf, size_t compat_sz,
+                                         char *home_buf, size_t home_sz,
+                                         char **stack_env, size_t stack_cap,
+                                         char ***heap_mmap_out, size_t *mmap_sz_out) {
+    *heap_mmap_out = NULL;
+    *mmap_sz_out = 0;
+    if (!envp || !g_active || !g_compat_so[0]) return envp;
+
+    size_t count = 0;
+    bool has_preload = false, has_compat_var = false, need_home_fix = false;
+    while (envp[count] != NULL) {
+        const char *e = envp[count++];
+        if (c_starts(e, "LD_PRELOAD=", 11)) {
+            if (has_our_so_in_preload(e + 11)) has_preload = true;
+        } else if (c_starts(e, "GHOSTTY_COMPAT_SO=", 18)) {
+            has_compat_var = true;
+        } else if (c_starts(e, "HOME=", 5) && maybe_termux_path(e + 5)) {
+            need_home_fix = true;
+        }
+    }
+    if (has_preload && has_compat_var && !need_home_fix) return envp;
+
+    char **dst = stack_env;
+    if (count + 3 > stack_cap) {
+        size_t bytes = (count + 3) * sizeof(char *);
+        void *m = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (m == MAP_FAILED) return envp;
+        dst = (char **)m;
+        *heap_mmap_out = dst;
+        *mmap_sz_out = bytes;
+    }
+
+    c_copy(preload_buf, preload_sz, "LD_PRELOAD=");
+    c_append(preload_buf, preload_sz, g_compat_so);
+    c_copy(compat_buf, compat_sz, "GHOSTTY_COMPAT_SO=");
+    c_append(compat_buf, compat_sz, g_compat_so);
+
+    bool wrote_preload = false;
+    size_t out_i = 0;
+    for (size_t i = 0; i < count; i++) {
+        char *e = envp[i];
+        if (c_starts(e, "LD_PRELOAD=", 11)) {
+            if (has_preload) {
+                dst[out_i++] = e;
+            } else {
+                dst[out_i++] = preload_buf;
+                wrote_preload = true;
+            }
+            continue;
+        }
+        if (c_starts(e, "HOME=", 5) && maybe_termux_path(e + 5)) {
+            char tbuf[PATH_MAX];
+            const char *nh = tr_path(e + 5, tbuf, sizeof(tbuf));
+            c_copy(home_buf, home_sz, "HOME=");
+            c_append(home_buf, home_sz, nh);
+            dst[out_i++] = home_buf;
+            continue;
+        }
+        dst[out_i++] = e;
+    }
+    if (!has_preload && !wrote_preload) dst[out_i++] = preload_buf;
+    if (!has_compat_var) dst[out_i++] = compat_buf;
+    dst[out_i] = NULL;
+    return dst;
+}
+
 static int execve_core(const char *path, char *const argv[], char *const envp[], bool use_spawn,
                        pid_t *pid_out, const ghostty_psfa_t *fa, const ghostty_psa_t *attr) {
     ensure_init();
@@ -1808,6 +1904,8 @@ static int execve_core(const char *path, char *const argv[], char *const envp[],
         || is_foreign_elf(resolved_exec);
 
     char preload_buf[PATH_MAX];
+    char compat_buf[PATH_MAX];
+    char home_buf[PATH_MAX];
     char *stack_env[MAX_ENV_STACK];
     char **mmap_env = NULL;
     size_t mmap_env_sz = 0;
@@ -1815,6 +1913,11 @@ static int execve_core(const char *path, char *const argv[], char *const envp[],
     if (strip_shim && envp != NULL) {
         final_env = build_stripped_env(envp, clear_all, preload_buf, sizeof(preload_buf),
                                        stack_env, MAX_ENV_STACK, &mmap_env, &mmap_env_sz);
+    } else if (!strip_shim && envp != NULL && is_sshd_caller()) {
+        final_env = build_sshd_child_env(envp, preload_buf, sizeof(preload_buf),
+                                         compat_buf, sizeof(compat_buf),
+                                         home_buf, sizeof(home_buf),
+                                         stack_env, MAX_ENV_STACK, &mmap_env, &mmap_env_sz);
     }
 
     int ret;
