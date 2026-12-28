@@ -1747,6 +1747,11 @@ static bool is_proot_binary(const char *path) {
     return c_streq(base, "proot") || c_streq(base, "loader") || c_streq(base, "loader32");
 }
 
+static bool is_proot_main_binary(const char *path) {
+    const char *base = path ? c_basename(path) : "";
+    return c_streq(base, "proot");
+}
+
 /* Detect statically linked foreign ELFs (e.g. CGO_ENABLED=0 linux_arm64 Go binaries like `bk`)
  * that have neither PT_INTERP nor PT_DYNAMIC and therefore bypass LD_PRELOAD and fail DNS
  * because /etc/resolv.conf does not exist on Android. */
@@ -1817,28 +1822,243 @@ static bool is_proot_caller(void) {
     return c_streq(comm, "proot");
 }
 
-/* Append GHOSTTY_IN_PROOT=1 to envp so nested execs inside proot don't re-wrap. */
-static char *const *build_proot_env(char *const *envp, char **stack_env, size_t stack_cap,
+static bool append_u32(char *dst, size_t dst_sz, unsigned int v) {
+    char tmp[16];
+    size_t n = 0;
+    do {
+        tmp[n++] = (char)('0' + (v % 10u));
+        v /= 10u;
+    } while (v != 0 && n < sizeof(tmp));
+    size_t cur = c_strlen(dst);
+    if (cur + n >= dst_sz) return false;
+    for (size_t i = 0; i < n; i++) dst[cur + i] = tmp[n - 1 - i];
+    dst[cur + n] = '\0';
+    return true;
+}
+
+static bool is_safe_pw_user(const char *u) {
+    if (!u || !u[0]) return false;
+    size_t len = 0;
+    for (const char *p = u; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c <= ' ' || c == 0x7f || c == ':' || c == '/' || c == '\\') return false;
+        if (++len > 64) return false;
+    }
+    return true;
+}
+
+static bool has_pw_forbidden_char(const char *s) {
+    for (const char *p = s; *p; p++) {
+        if (*p == ':' || *p == '\n' || *p == '\r') return true;
+    }
+    return false;
+}
+
+static void mkdir_best_effort(const char *path) {
+    int saved = errno;
+    (void)direct_syscall(SYS_mkdirat, AT_FDCWD, (long)path, 0700, 0, 0, 0);
+    errno = saved;
+}
+
+static bool ensure_proot_work_dir(const char *prefix, char *dir_out, size_t dir_sz) {
+    c_copy(dir_out, dir_sz, prefix);
+    if (!c_append(dir_out, dir_sz, "/tmp")) return false;
+    mkdir_best_effort(dir_out);
+    if (!c_append(dir_out, dir_sz, "/ghostty-proot")) return false;
+    mkdir_best_effort(dir_out);
+    return direct_syscall(SYS_faccessat, AT_FDCWD, (long)dir_out, W_OK | X_OK, 0, 0, 0) == 0;
+}
+
+/* Synthesize a minimal /etc/passwd for static Linux binaries (e.g. `bk`) when
+ * $PREFIX/etc/passwd is missing on fresh installs. Safe inside vfork() children. */
+static bool synthesize_proot_passwd(const char *proot_dir, char *const *envp,
+                                    const char *prefix, char *out_path, size_t out_sz) {
+    c_copy(out_path, out_sz, proot_dir);
+    if (!c_append(out_path, out_sz, "/passwd")) return false;
+
+    const char *user = scan_env(envp, "USER");
+    if (!is_safe_pw_user(user)) user = scan_env(envp, "LOGNAME");
+
+    char user_buf[65];
+    unsigned int uid = (unsigned int)getuid();
+    unsigned int gid = (unsigned int)getgid();
+    if (!is_safe_pw_user(user)) {
+        if (uid == 0) {
+            c_copy(user_buf, sizeof(user_buf), "root");
+        } else {
+            unsigned int sub = uid % 100000u;
+            if (sub >= 10000u && sub <= 19999u) {
+                c_copy(user_buf, sizeof(user_buf), "u");
+                append_u32(user_buf, sizeof(user_buf), uid / 100000u);
+                c_append(user_buf, sizeof(user_buf), "_a");
+                append_u32(user_buf, sizeof(user_buf), sub - 10000u);
+            } else {
+                c_copy(user_buf, sizeof(user_buf), "user");
+            }
+        }
+        user = user_buf;
+    }
+
+    char home_tr[PATH_MAX];
+    const char *home = g_home[0] ? g_home : NULL;
+    if (!home) {
+        const char *eh = scan_env(envp, "HOME");
+        if (eh && eh[0]) home = tr_path(eh, home_tr, sizeof(home_tr));
+    }
+    if (!home || !home[0] || has_pw_forbidden_char(home)) home = "/";
+
+    char sh_buf[PATH_MAX];
+    const char *shell = "/system/bin/sh";
+    c_copy(sh_buf, sizeof(sh_buf), prefix);
+    if (c_append(sh_buf, sizeof(sh_buf), "/bin/bash") &&
+        direct_syscall(SYS_faccessat, AT_FDCWD, (long)sh_buf, X_OK, 0, 0, 0) == 0) {
+        shell = sh_buf;
+    } else {
+        c_copy(sh_buf, sizeof(sh_buf), prefix);
+        if (c_append(sh_buf, sizeof(sh_buf), "/bin/sh") &&
+            direct_syscall(SYS_faccessat, AT_FDCWD, (long)sh_buf, X_OK, 0, 0, 0) == 0) {
+            shell = sh_buf;
+        }
+    }
+
+    char line[PATH_MAX + 256];
+    line[0] = '\0';
+    if (!c_append(line, sizeof(line), user) ||
+        !c_append(line, sizeof(line), ":x:") ||
+        !append_u32(line, sizeof(line), uid) ||
+        !c_append(line, sizeof(line), ":") ||
+        !append_u32(line, sizeof(line), gid) ||
+        !c_append(line, sizeof(line), "::") ||
+        !c_append(line, sizeof(line), home) ||
+        !c_append(line, sizeof(line), ":") ||
+        !c_append(line, sizeof(line), shell) ||
+        !c_append(line, sizeof(line), "\n")) {
+        return false;
+    }
+
+    char tmp_path[PATH_MAX + 32];
+    c_copy(tmp_path, sizeof(tmp_path), out_path);
+    if (!c_append(tmp_path, sizeof(tmp_path), ".") ||
+        !append_u32(tmp_path, sizeof(tmp_path), (unsigned int)getpid())) {
+        return false;
+    }
+
+    int saved = errno;
+    int fd = (int)direct_syscall(SYS_openat, AT_FDCWD, (long)tmp_path,
+                                 O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW,
+                                 0600, 0, 0);
+    if (fd < 0) { errno = saved; return false; }
+    size_t len = c_strlen(line);
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = (ssize_t)direct_syscall(SYS_write, fd, (long)(line + off), (long)(len - off), 0, 0, 0);
+        if (w <= 0) {
+            direct_syscall(SYS_close, fd, 0, 0, 0, 0, 0);
+            direct_syscall(SYS_unlinkat, AT_FDCWD, (long)tmp_path, 0, 0, 0, 0);
+            errno = saved;
+            return false;
+        }
+        off += (size_t)w;
+    }
+    direct_syscall(SYS_close, fd, 0, 0, 0, 0, 0);
+
+    long rr = -1;
+#ifdef SYS_renameat
+    rr = direct_syscall(SYS_renameat, AT_FDCWD, (long)tmp_path, AT_FDCWD, (long)out_path, 0, 0);
+#elif defined(SYS_renameat2)
+    rr = direct_syscall(SYS_renameat2, AT_FDCWD, (long)tmp_path, AT_FDCWD, (long)out_path, 0, 0);
+#endif
+    if (rr < 0) {
+        direct_syscall(SYS_unlinkat, AT_FDCWD, (long)tmp_path, 0, 0, 0, 0);
+        errno = saved;
+        return false;
+    }
+    errno = saved;
+    return true;
+}
+
+/* Ensure GHOSTTY_IN_PROOT=1 and relocated PROOT_TMP_DIR/PROOT_LOADER/PROOT_LOADER_32
+ * are set when launching Termux's proot (which hardcodes /data/data/com.termux/...). */
+static char *const *build_proot_env(char *const *envp,
+                                    char *tmp_env_buf, size_t tmp_env_sz,
+                                    char *loader_env_buf, size_t loader_env_sz,
+                                    char *loader32_env_buf, size_t loader32_env_sz,
+                                    char **stack_env, size_t stack_cap,
                                     char ***heap_mmap_out, size_t *mmap_sz_out) {
     static char kInProot[] = "GHOSTTY_IN_PROOT=1";
     *heap_mmap_out = NULL;
     *mmap_sz_out = 0;
+
+    bool has_in_proot = false, has_tmp = false, has_loader = false, has_loader32 = false;
     size_t count = 0;
     if (envp) {
-        while (envp[count] != NULL) count++;
+        while (envp[count] != NULL) {
+            const char *e = envp[count++];
+            if (c_starts(e, "GHOSTTY_IN_PROOT=", 17) && e[17] != '\0') has_in_proot = true;
+            else if (c_starts(e, "PROOT_TMP_DIR=", 14) && e[14] != '\0') has_tmp = true;
+            else if (c_starts(e, "PROOT_LOADER=", 13) && e[13] != '\0') has_loader = true;
+            else if (c_starts(e, "PROOT_LOADER_32=", 16) && e[16] != '\0') has_loader32 = true;
+        }
     }
+
+    char *add_tmp = NULL, *add_loader = NULL, *add_loader32 = NULL;
+    if (g_prefix[0]) {
+        char probe[PATH_MAX];
+        if (!has_tmp) {
+            c_copy(probe, sizeof(probe), g_prefix);
+            if (c_append(probe, sizeof(probe), "/tmp")) {
+                mkdir_best_effort(probe);
+                c_copy(tmp_env_buf, tmp_env_sz, "PROOT_TMP_DIR=");
+                if (c_append(tmp_env_buf, tmp_env_sz, probe)) add_tmp = tmp_env_buf;
+            }
+        }
+        if (!has_loader) {
+            c_copy(probe, sizeof(probe), g_prefix);
+            if (c_append(probe, sizeof(probe), "/libexec/proot/loader") &&
+                direct_syscall(SYS_faccessat, AT_FDCWD, (long)probe, X_OK, 0, 0, 0) == 0) {
+                c_copy(loader_env_buf, loader_env_sz, "PROOT_LOADER=");
+                if (c_append(loader_env_buf, loader_env_sz, probe)) add_loader = loader_env_buf;
+            }
+        }
+        if (!has_loader32) {
+            c_copy(probe, sizeof(probe), g_prefix);
+            if (c_append(probe, sizeof(probe), "/libexec/proot/loader32") &&
+                direct_syscall(SYS_faccessat, AT_FDCWD, (long)probe, X_OK, 0, 0, 0) == 0) {
+                c_copy(loader32_env_buf, loader32_env_sz, "PROOT_LOADER_32=");
+                if (c_append(loader32_env_buf, loader32_env_sz, probe)) add_loader32 = loader32_env_buf;
+            }
+        }
+    }
+
+    size_t extras = (has_in_proot ? 0 : 1) + (add_tmp ? 1 : 0) + (add_loader ? 1 : 0) + (add_loader32 ? 1 : 0);
+    if (extras == 0) return envp;
+
     char **dst = stack_env;
-    if (count + 2 > stack_cap) {
-        size_t bytes = (count + 2) * sizeof(char *);
+    if (count + extras + 1 > stack_cap) {
+        size_t bytes = (count + extras + 1) * sizeof(char *);
         void *m = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (m == MAP_FAILED) return envp;
         dst = (char **)m;
         *heap_mmap_out = dst;
         *mmap_sz_out = bytes;
     }
-    for (size_t i = 0; i < count; i++) dst[i] = envp[i];
-    dst[count] = kInProot;
-    dst[count + 1] = NULL;
+
+    size_t out_i = 0;
+    for (size_t i = 0; i < count; i++) {
+        char *e = envp[i];
+        if ((add_tmp && c_streq(e, "PROOT_TMP_DIR=")) ||
+            (add_loader && c_streq(e, "PROOT_LOADER=")) ||
+            (add_loader32 && c_streq(e, "PROOT_LOADER_32=")) ||
+            (!has_in_proot && c_streq(e, "GHOSTTY_IN_PROOT="))) {
+            continue;
+        }
+        dst[out_i++] = e;
+    }
+    if (!has_in_proot) dst[out_i++] = kInProot;
+    if (add_tmp) dst[out_i++] = add_tmp;
+    if (add_loader) dst[out_i++] = add_loader;
+    if (add_loader32) dst[out_i++] = add_loader32;
+    dst[out_i] = NULL;
     return dst;
 }
 
@@ -2016,14 +2236,12 @@ static int execve_core(const char *path, char *const argv[], char *const envp[],
 
     /* Automatically wrap statically linked Linux ELFs (e.g. CGO_ENABLED=0 Go binaries like `bk`)
      * with `proot -b $PREFIX/etc/resolv.conf:/etc/resolv.conf` when $PREFIX/bin/proot is installed,
-     * fixing DNS lookups and /etc/passwd & TLS CA resolution without root. */
+     * fixing DNS lookups, /etc/passwd, /dev/shm, and TLS CA resolution without root. */
     char proot_bin[PATH_MAX];
-    char proot_resolv[PATH_MAX];
     char proot_bind_resolv[PATH_MAX + 32];
-    char proot_passwd[PATH_MAX];
-    char proot_bind_passwd[PATH_MAX + 32];
-    char proot_cert[PATH_MAX];
+    char proot_bind_passwd[PATH_MAX + 48];
     char proot_bind_cert[PATH_MAX + 64];
+    char proot_bind_shm[PATH_MAX + 48];
     char **proot_mmap_argv = NULL;
     size_t proot_mmap_argv_sz = 0;
     char *proot_stack_argv[MAX_ARGV_STACK];
@@ -2037,40 +2255,62 @@ static int execve_core(const char *path, char *const argv[], char *const envp[],
         !is_proot_caller() &&
         scan_env(envp ? envp : environ, "GHOSTTY_NO_AUTO_PROOT") == NULL &&
         scan_env(envp ? envp : environ, "GHOSTTY_IN_PROOT") == NULL &&
-        scan_env(envp ? envp : environ, "PROOT_TMP_DIR") == NULL &&
         is_static_elf(resolved_exec)) {
+        char probe[PATH_MAX];
         c_copy(proot_bin, sizeof(proot_bin), g_prefix);
-        c_copy(proot_resolv, sizeof(proot_resolv), g_prefix);
+        c_copy(probe, sizeof(probe), g_prefix);
         if (c_append(proot_bin, sizeof(proot_bin), "/bin/proot") &&
-            c_append(proot_resolv, sizeof(proot_resolv), "/etc/resolv.conf") &&
+            c_append(probe, sizeof(probe), "/etc/resolv.conf") &&
             direct_syscall(SYS_faccessat, AT_FDCWD, (long)proot_bin, X_OK, 0, 0, 0) == 0 &&
-            direct_syscall(SYS_faccessat, AT_FDCWD, (long)proot_resolv, R_OK, 0, 0, 0) == 0) {
-            c_copy(proot_bind_resolv, sizeof(proot_bind_resolv), proot_resolv);
+            direct_syscall(SYS_faccessat, AT_FDCWD, (long)probe, R_OK, 0, 0, 0) == 0) {
+            c_copy(proot_bind_resolv, sizeof(proot_bind_resolv), probe);
             c_append(proot_bind_resolv, sizeof(proot_bind_resolv), ":/etc/resolv.conf");
 
+            char proot_work_dir[PATH_MAX];
+            bool have_work_dir = ensure_proot_work_dir(g_prefix, proot_work_dir, sizeof(proot_work_dir));
+
             bool bind_pw = false;
-            c_copy(proot_passwd, sizeof(proot_passwd), g_prefix);
-            if (c_append(proot_passwd, sizeof(proot_passwd), "/etc/passwd") &&
-                direct_syscall(SYS_faccessat, AT_FDCWD, (long)proot_passwd, R_OK, 0, 0, 0) == 0) {
-                c_copy(proot_bind_passwd, sizeof(proot_bind_passwd), proot_passwd);
+            c_copy(probe, sizeof(probe), g_prefix);
+            if (c_append(probe, sizeof(probe), "/etc/passwd") &&
+                direct_syscall(SYS_faccessat, AT_FDCWD, (long)probe, R_OK, 0, 0, 0) == 0) {
+                c_copy(proot_bind_passwd, sizeof(proot_bind_passwd), probe);
+                c_append(proot_bind_passwd, sizeof(proot_bind_passwd), ":/etc/passwd");
+                bind_pw = true;
+            } else if (have_work_dir &&
+                       synthesize_proot_passwd(proot_work_dir, envp ? envp : environ, g_prefix, probe, sizeof(probe))) {
+                c_copy(proot_bind_passwd, sizeof(proot_bind_passwd), probe);
                 c_append(proot_bind_passwd, sizeof(proot_bind_passwd), ":/etc/passwd");
                 bind_pw = true;
             }
 
             bool bind_ca = false;
-            c_copy(proot_cert, sizeof(proot_cert), g_prefix);
-            if (c_append(proot_cert, sizeof(proot_cert), "/etc/tls/cert.pem") &&
-                direct_syscall(SYS_faccessat, AT_FDCWD, (long)proot_cert, R_OK, 0, 0, 0) == 0) {
-                c_copy(proot_bind_cert, sizeof(proot_bind_cert), proot_cert);
+            c_copy(probe, sizeof(probe), g_prefix);
+            if (c_append(probe, sizeof(probe), "/etc/tls/cert.pem") &&
+                direct_syscall(SYS_faccessat, AT_FDCWD, (long)probe, R_OK, 0, 0, 0) == 0) {
+                c_copy(proot_bind_cert, sizeof(proot_bind_cert), probe);
                 c_append(proot_bind_cert, sizeof(proot_bind_cert), ":/etc/ssl/certs/ca-certificates.crt");
                 bind_ca = true;
+            }
+
+            bool bind_shm = false;
+            if (have_work_dir &&
+                direct_syscall(SYS_faccessat, AT_FDCWD, (long)"/dev/shm", F_OK, 0, 0, 0) != 0) {
+                c_copy(probe, sizeof(probe), proot_work_dir);
+                if (c_append(probe, sizeof(probe), "/shm")) {
+                    mkdir_best_effort(probe);
+                    if (direct_syscall(SYS_faccessat, AT_FDCWD, (long)probe, W_OK | X_OK, 0, 0, 0) == 0) {
+                        c_copy(proot_bind_shm, sizeof(proot_bind_shm), probe);
+                        c_append(proot_bind_shm, sizeof(proot_bind_shm), ":/dev/shm");
+                        bind_shm = true;
+                    }
+                }
             }
 
             size_t orig_argc = 0;
             if (final_argv) {
                 while (final_argv[orig_argc] != NULL) orig_argc++;
             }
-            size_t extra = 3 + (bind_pw ? 2 : 0) + (bind_ca ? 2 : 0) + 1; /* proot -b r [-b p] [-b c] target */
+            size_t extra = 3 + (bind_pw ? 2 : 0) + (bind_ca ? 2 : 0) + (bind_shm ? 2 : 0) + 1;
             size_t tail = orig_argc > 0 ? orig_argc - 1 : 0;
             size_t total = extra + tail + 1;
             char **out_argv = proot_stack_argv;
@@ -2092,12 +2332,20 @@ static int execve_core(const char *path, char *const argv[], char *const envp[],
                 out_argv[ai++] = "-b";
                 out_argv[ai++] = proot_bind_cert;
             }
+            if (bind_shm) {
+                out_argv[ai++] = "-b";
+                out_argv[ai++] = proot_bind_shm;
+            }
             out_argv[ai++] = proot_exec_target;
             for (size_t k = 1; k < orig_argc; k++) out_argv[ai++] = final_argv[k];
             out_argv[ai] = NULL;
             final_argv = out_argv;
             c_copy(exec_buf, sizeof(exec_buf), proot_bin);
-            final_env = build_proot_env(envp, stack_env, MAX_ENV_STACK, &mmap_env, &mmap_env_sz);
+            final_env = build_proot_env(envp,
+                                        preload_buf, sizeof(preload_buf),
+                                        compat_buf, sizeof(compat_buf),
+                                        home_buf, sizeof(home_buf),
+                                        stack_env, MAX_ENV_STACK, &mmap_env, &mmap_env_sz);
             wrapped_proot = true;
         }
     }
@@ -2106,6 +2354,13 @@ static int execve_core(const char *path, char *const argv[], char *const envp[],
         if (strip_shim && envp != NULL) {
             final_env = build_stripped_env(envp, clear_all, preload_buf, sizeof(preload_buf),
                                            stack_env, MAX_ENV_STACK, &mmap_env, &mmap_env_sz);
+        } else if (!strip_shim && g_active && g_prefix[0] &&
+                   (is_proot_main_binary(exec_buf) || is_proot_main_binary(resolved_exec))) {
+            final_env = build_proot_env(envp,
+                                        preload_buf, sizeof(preload_buf),
+                                        compat_buf, sizeof(compat_buf),
+                                        home_buf, sizeof(home_buf),
+                                        stack_env, MAX_ENV_STACK, &mmap_env, &mmap_env_sz);
         } else if (!strip_shim && envp != NULL && is_sshd_caller()) {
             final_env = build_sshd_child_env(envp, preload_buf, sizeof(preload_buf),
                                              compat_buf, sizeof(compat_buf),

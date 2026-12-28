@@ -870,3 +870,118 @@ EOF
   fi
 fi
 echo "  [PASS] Unix shebang fallback (#!/usr/local/bin/* & #!/usr/bin/env -> \$PREFIX/bin/*)"
+
+# Auto-proot regression test for static Linux ELFs (mirrors CGO_ENABLED=0 Go binaries like `bk`):
+# Uses a minimal synthetic static ELF header matching host pointer width so it works without static libc.
+mkdir -p "${DST_PREFIX}/libexec/proot" "${DST_PREFIX}/etc/tls"
+printf '#!%s\nprintf "PROOT_TMP_DIR=%%s\\nPROOT_LOADER=%%s\\nPROOT_LOADER_32=%%s\\nGHOSTTY_IN_PROOT=%%s\\n" "$PROOT_TMP_DIR" "$PROOT_LOADER" "$PROOT_LOADER_32" "$GHOSTTY_IN_PROOT"\nfor a in "$@"; do printf "ARG=%%s\\n" "$a"; done\n' "${HOST_SH}" > "${DST_PREFIX}/bin/proot"
+printf '#!%s\nexit 0\n' "${HOST_SH}" > "${DST_PREFIX}/libexec/proot/loader"
+printf '#!%s\nexit 0\n' "${HOST_SH}" > "${DST_PREFIX}/libexec/proot/loader32"
+chmod 755 "${DST_PREFIX}/bin/proot" "${DST_PREFIX}/libexec/proot/loader" "${DST_PREFIX}/libexec/proot/loader32"
+echo "nameserver 8.8.8.8" > "${DST_PREFIX}/etc/resolv.conf"
+echo "FAKE_CERT" > "${DST_PREFIX}/etc/tls/cert.pem"
+rm -f "${DST_PREFIX}/etc/passwd"
+
+STATIC_BIN="${DST_PREFIX}/bin/fake_static_go"
+python3 - "${STATIC_BIN}" <<'PY'
+import struct, sys
+out = sys.argv[1]
+is_64 = struct.calcsize("P") == 8
+if is_64:
+    # ELF64 LE, ET_EXEC, bogus e_machine so direct exec returns ENOEXEC instead of SIGSEGV when opt-out skips proot
+    ehdr = b"\x7fELF\x02\x01\x01" + b"\x00"*9
+    ehdr += struct.pack("<HHIQQQIHHHHHH", 2, 0x00ff, 1, 0, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+    phdr = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, 128, 128, 4096)
+else:
+    ehdr = b"\x7fELF\x01\x01\x01" + b"\x00"*9
+    ehdr += struct.pack("<HHIIIIIHHHHHH", 2, 0x00ff, 1, 0, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+    phdr = struct.pack("<IIIIIIII", 1, 0, 0, 0, 128, 128, 5, 4096)
+with open(out, "wb") as f:
+    f.write(ehdr + phdr)
+PY
+chmod 755 "${STATIC_BIN}"
+
+# 1) Fresh install (no $PREFIX/etc/passwd, no PROOT_* env): must auto-wrap & inject PROOT_* + passwd (+ shm if /dev/shm absent)
+proot_out="$(LD_PRELOAD="${SHIM}" \
+  GHOSTTY_COMPAT_SO="${SHIM}" \
+  GHOSTTY_COMPAT_SRC_PREFIX="${SRC_PREFIX}" \
+  PREFIX="${DST_PREFIX}" \
+  HOME="${DST_HOME}" \
+  "${HOST_SH}" -c '"$1" auth status' _ "${STATIC_BIN}")"
+for expected in \
+  "PROOT_TMP_DIR=${DST_PREFIX}/tmp" \
+  "PROOT_LOADER=${DST_PREFIX}/libexec/proot/loader" \
+  "PROOT_LOADER_32=${DST_PREFIX}/libexec/proot/loader32" \
+  "GHOSTTY_IN_PROOT=1" \
+  "ARG=${DST_PREFIX}/etc/resolv.conf:/etc/resolv.conf" \
+  "ARG=${DST_PREFIX}/tmp/ghostty-proot/passwd:/etc/passwd" \
+  "ARG=${DST_PREFIX}/etc/tls/cert.pem:/etc/ssl/certs/ca-certificates.crt" \
+  "ARG=${STATIC_BIN}" \
+  "ARG=auth" \
+  "ARG=status"; do
+  if ! printf '%s\n' "${proot_out}" | grep -Fxq -- "${expected}"; then
+    echo "FAIL: auto-proot output missing '${expected}':" >&2
+    printf '%s\n' "${proot_out}" >&2
+    exit 1
+  fi
+done
+if [[ ! -e /dev/shm ]] && ! printf '%s\n' "${proot_out}" | grep -Fxq -- "ARG=${DST_PREFIX}/tmp/ghostty-proot/shm:/dev/shm"; then
+  echo "FAIL: auto-proot missing /dev/shm bind mount on host without /dev/shm:" >&2
+  printf '%s\n' "${proot_out}" >&2
+  exit 1
+fi
+pw_line="$(cat "${DST_PREFIX}/tmp/ghostty-proot/passwd")"
+case "${pw_line}" in
+  *:x:"$(id -u)":"$(id -g)"::"${DST_HOME}":*) ;;
+  *) echo "FAIL: synthesized passwd unexpected: ${pw_line}" >&2; exit 1 ;;
+esac
+
+# 2) Existing PROOT_TMP_DIR must NOT disable auto-proot and must be preserved
+proot_out2="$(LD_PRELOAD="${SHIM}" \
+  GHOSTTY_COMPAT_SO="${SHIM}" \
+  GHOSTTY_COMPAT_SRC_PREFIX="${SRC_PREFIX}" \
+  PREFIX="${DST_PREFIX}" \
+  HOME="${DST_HOME}" \
+  PROOT_TMP_DIR="${TMP}/custom_ptmp" \
+  "${HOST_SH}" -c '"$1" ping' _ "${STATIC_BIN}")"
+if ! printf '%s\n' "${proot_out2}" | grep -Fxq -- "PROOT_TMP_DIR=${TMP}/custom_ptmp" || \
+   ! printf '%s\n' "${proot_out2}" | grep -Fxq -- "GHOSTTY_IN_PROOT=1" || \
+   ! printf '%s\n' "${proot_out2}" | grep -Fxq -- "ARG=ping"; then
+  echo "FAIL: pre-set PROOT_TMP_DIR broke auto-proot:" >&2
+  printf '%s\n' "${proot_out2}" >&2
+  exit 1
+fi
+
+# 3) Direct manual `proot` invocation must also receive relocated PROOT_* + GHOSTTY_IN_PROOT=1
+manual_proot_out="$(LD_PRELOAD="${SHIM}" \
+  GHOSTTY_COMPAT_SO="${SHIM}" \
+  GHOSTTY_COMPAT_SRC_PREFIX="${SRC_PREFIX}" \
+  PREFIX="${DST_PREFIX}" \
+  HOME="${DST_HOME}" \
+  "${HOST_SH}" -c '"$1" --version' _ "${DST_PREFIX}/bin/proot")"
+for expected in \
+  "PROOT_TMP_DIR=${DST_PREFIX}/tmp" \
+  "PROOT_LOADER=${DST_PREFIX}/libexec/proot/loader" \
+  "PROOT_LOADER_32=${DST_PREFIX}/libexec/proot/loader32" \
+  "GHOSTTY_IN_PROOT=1"; do
+  if ! printf '%s\n' "${manual_proot_out}" | grep -Fxq -- "${expected}"; then
+    echo "FAIL: manual proot output missing '${expected}':" >&2
+    printf '%s\n' "${manual_proot_out}" >&2
+    exit 1
+  fi
+done
+
+# 4) GHOSTTY_IN_PROOT=1 and GHOSTTY_NO_AUTO_PROOT=1 must prevent wrapping (synthetic ELF fails to exec)
+if LD_PRELOAD="${SHIM}" GHOSTTY_COMPAT_SO="${SHIM}" GHOSTTY_COMPAT_SRC_PREFIX="${SRC_PREFIX}" \
+     PREFIX="${DST_PREFIX}" HOME="${DST_HOME}" GHOSTTY_IN_PROOT=1 \
+     "${HOST_SH}" -c '"$1"' _ "${STATIC_BIN}" >/dev/null 2>&1; then
+  echo "FAIL: GHOSTTY_IN_PROOT=1 did not suppress auto-proot" >&2
+  exit 1
+fi
+if LD_PRELOAD="${SHIM}" GHOSTTY_COMPAT_SO="${SHIM}" GHOSTTY_COMPAT_SRC_PREFIX="${SRC_PREFIX}" \
+     PREFIX="${DST_PREFIX}" HOME="${DST_HOME}" GHOSTTY_NO_AUTO_PROOT=1 \
+     "${HOST_SH}" -c '"$1"' _ "${STATIC_BIN}" >/dev/null 2>&1; then
+  echo "FAIL: GHOSTTY_NO_AUTO_PROOT=1 did not suppress auto-proot" >&2
+  exit 1
+fi
+echo "  [PASS] static ELF auto-proot (PROOT_TMP_DIR/LOADER/LOADER_32, passwd synthesis, /dev/shm, manual proot, opt-out)"
