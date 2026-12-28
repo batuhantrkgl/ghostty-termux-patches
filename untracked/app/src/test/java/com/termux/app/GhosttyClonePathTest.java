@@ -264,4 +264,27 @@ public class GhosttyClonePathTest {
         assertTrue(once.contains("export LD_PRELOAD=\"${GHOSTTY_COMPAT_SO:+$GHOSTTY_COMPAT_SO:}/data/data/com.termux/files/usr/lib/libtermux-exec-ld-preload.so\""));
         assertEquals(once, TermuxInstaller.patchLoginScriptContent(once));
     }
+
+    @Test
+    public void needsCloneDefaultMirror_trueOnlyWhenDefaultExistsAndChosenAbsent() throws Exception {
+        java.io.File tmpPrefix = java.nio.file.Files.createTempDirectory("ghostty-mirror-test-").toFile();
+        java.io.File mirrorsDir = new java.io.File(tmpPrefix, "etc/termux/mirrors");
+        java.io.File defaultMirror = new java.io.File(mirrorsDir, "default");
+        java.io.File chosen = new java.io.File(tmpPrefix, "etc/termux/chosen_mirrors");
+        try {
+            assertFalse(TermuxInstaller.needsCloneDefaultMirror(tmpPrefix));
+            assertTrue(mirrorsDir.mkdirs());
+            java.nio.file.Files.write(defaultMirror.toPath(), "MAIN=\"https://packages-cf.termux.dev/apt/termux-main\"\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertTrue(TermuxInstaller.needsCloneDefaultMirror(tmpPrefix));
+            java.nio.file.Files.createSymbolicLink(chosen.toPath(), java.nio.file.Paths.get("mirrors/default"));
+            assertFalse(TermuxInstaller.needsCloneDefaultMirror(tmpPrefix));
+        } finally {
+            chosen.delete();
+            defaultMirror.delete();
+            mirrorsDir.delete();
+            new java.io.File(tmpPrefix, "etc/termux").delete();
+            new java.io.File(tmpPrefix, "etc").delete();
+            tmpPrefix.delete();
+        }
+    }
 }

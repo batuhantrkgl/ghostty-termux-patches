@@ -220,7 +220,7 @@ index 0c9f741..a02adab 100644
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..d666c23 100644
+index b141499..4b6b0ba 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -255,7 +255,7 @@ index b141499..d666c23 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,52 @@ final class TermuxInstaller {
+@@ -107,6 +116,53 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -302,13 +302,14 @@ index b141499..d666c23 100644
 +                        TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                    }
 +                    ensureCloneTextRelocated(expectedDpkg, new File(TERMUX_PREFIX_DIR_PATH), loggerSink);
++                    ensureCloneDefaultMirror(new File(TERMUX_PREFIX_DIR_PATH), loggerSink);
 +                    // Also repair any bootstrap symlinks still pointing to /data/data/com.termux/ (e.g. trusted.gpg.d/*.gpg).
 +                    rewriteCloneSymlinksIfNeeded(new File(TERMUX_PREFIX_DIR_PATH), loggerSink);
 +                }
                  whenDone.run();
                  return;
              }
-@@ -114,129 +169,576 @@ final class TermuxInstaller {
+@@ -114,129 +170,595 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -527,11 +528,16 @@ index b141499..d666c23 100644
 +                        new File(TERMUX_PREFIX_DIR_PATH), sink);
 +                    ensureCloneTextRelocated(new File(dpkgGhosttyFresh).canExecute() ? dpkgGhosttyFresh : null,
 +                        new File(TERMUX_PREFIX_DIR_PATH), sink);
++                    ensureCloneDefaultMirror(new File(TERMUX_PREFIX_DIR_PATH), sink);
 +                }
 +
 +                Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 +                sink.log("Writing shell environment...");
-+
+ 
+-                    if (symlinks.isEmpty())
+-                        throw new RuntimeException("No SYMLINKS.txt encountered");
+-                    for (Pair<String, String> symlink : symlinks) {
+-                        Os.symlink(symlink.first, symlink.second);
 +                // Recreate env file since termux prefix was wiped earlier
 +                TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                sink.log("Bootstrap installation complete.");
@@ -545,11 +551,7 @@ index b141499..d666c23 100644
 +            }
 +        }, "TermuxBootstrapInstaller").start();
 +    }
- 
--                    if (symlinks.isEmpty())
--                        throw new RuntimeException("No SYMLINKS.txt encountered");
--                    for (Pair<String, String> symlink : symlinks) {
--                        Os.symlink(symlink.first, symlink.second);
++
 +    private static void generateCloneAptConfig(@NonNull Activity activity, @NonNull LogSink sink) {
 +        try {
 +            File aptDir = new File(TERMUX_PREFIX_DIR_PATH, "etc/apt");
@@ -774,6 +776,24 @@ index b141499..d666c23 100644
 +            sink.log("Patched bin/login to preserve GHOSTTY_COMPAT_SO in LD_PRELOAD");
 +        } catch (Exception e) {
 +            sink.log("[WARN] Failed patching bin/login: " + e.getMessage());
++        }
++    }
++
++    static boolean needsCloneDefaultMirror(@NonNull File prefixDir) {
++        File defaultMirror = new File(prefixDir, "etc/termux/mirrors/default");
++        File chosenMirrors = new File(prefixDir, "etc/termux/chosen_mirrors");
++        return defaultMirror.isFile() &&
++            !java.nio.file.Files.exists(chosenMirrors.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS);
++    }
++
++    static void ensureCloneDefaultMirror(@NonNull File prefixDir, @NonNull LogSink sink) {
++        if (!needsCloneDefaultMirror(prefixDir)) return;
++        File chosenMirrors = new File(prefixDir, "etc/termux/chosen_mirrors");
++        try {
++            Os.symlink("mirrors/default", chosenMirrors.getAbsolutePath());
++            sink.log("Selected default Termux mirror.");
++        } catch (Exception e) {
++            sink.log("[WARN] Failed selecting default mirror: " + e.getMessage());
 +        }
 +    }
 +
