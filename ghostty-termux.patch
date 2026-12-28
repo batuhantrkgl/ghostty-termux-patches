@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index 33c88d1..23a1c77 100644
+index 33c88d1..730c503 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -41,7 +41,9 @@ android {
@@ -33,7 +33,7 @@ index 33c88d1..23a1c77 100644
                  reset ()
 -                include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
 -                universalApk true
-+                include 'x86_64', 'arm64-v8a'
++                include 'x86_64', 'arm64-v8a', 'armeabi-v7a'
 +                universalApk false
              }
          }
@@ -6291,7 +6291,7 @@ index aceaa65..fac4dfa 100644
  
  markwonVersion=4.6.2
 diff --git a/terminal-emulator/build.gradle b/terminal-emulator/build.gradle
-index ff1ebae..628bdc3 100644
+index ff1ebae..137b36e 100644
 --- a/terminal-emulator/build.gradle
 +++ b/terminal-emulator/build.gradle
 @@ -8,17 +8,18 @@ android {
@@ -6313,7 +6313,7 @@ index ff1ebae..628bdc3 100644
  
          ndk {
 -            abiFilters 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
-+            abiFilters 'arm64-v8a', 'x86_64'
++            abiFilters 'arm64-v8a', 'x86_64', 'armeabi-v7a'
          }
      }
  

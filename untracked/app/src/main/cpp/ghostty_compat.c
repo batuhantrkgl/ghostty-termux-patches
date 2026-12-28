@@ -554,16 +554,19 @@ static long direct_syscall(long n, long a1, long a2, long a3, long a4, long a5, 
         : "0"(n), "D"(a1), "S"(a2), "d"(a3), "r"(r10), "r"(r8), "r"(r9)
         : "rcx", "r11", "memory");
 #elif defined(__arm__)
-    register long r7 __asm__("r7") = n;
     register long r0 __asm__("r0") = a1;
     register long r1 __asm__("r1") = a2;
     register long r2 __asm__("r2") = a3;
     register long r3 __asm__("r3") = a4;
     register long r4 __asm__("r4") = a5;
     register long r5 __asm__("r5") = a6;
-    __asm__ __volatile__("svc #0"
+    __asm__ __volatile__(
+        "push {r7}\n\t"
+        "mov r7, %[nr]\n\t"
+        "svc #0\n\t"
+        "pop {r7}"
         : "+r"(r0)
-        : "r"(r7), "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5)
+        : [nr]"r"(n), "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r5)
         : "memory");
     r = r0;
 #else
@@ -954,7 +957,11 @@ EXPORT int glob(const char *pattern, int flags, int (*errfunc)(const char *, int
 
 EXPORT int stat(const char *path, struct stat *st) {
     fn_stat_t fn = real_stat();
+#ifdef SYS_newfstatat
     if (!fn) return (int)raw_syscall(SYS_newfstatat, AT_FDCWD, (long)path, (long)st, 0, 0, 0);
+#else
+    if (!fn) { errno = ENOSYS; return -1; }
+#endif
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(path, st);
     char buf[PATH_MAX];
     return fn(tr_path(path, buf, sizeof(buf)), st);
@@ -970,7 +977,11 @@ EXPORT int stat64(const char *path, struct stat64 *st) {
 
 EXPORT int lstat(const char *path, struct stat *st) {
     fn_lstat_t fn = real_lstat();
+#ifdef SYS_newfstatat
     if (!fn) return (int)raw_syscall(SYS_newfstatat, AT_FDCWD, (long)path, (long)st, AT_SYMLINK_NOFOLLOW, 0, 0);
+#else
+    if (!fn) { errno = ENOSYS; return -1; }
+#endif
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(path, st);
     char buf[PATH_MAX];
     return fn(tr_path(path, buf, sizeof(buf)), st);
@@ -986,7 +997,11 @@ EXPORT int lstat64(const char *path, struct stat64 *st) {
 
 EXPORT int fstatat(int dirfd, const char *path, struct stat *st, int flags) {
     fn_fstatat_t fn = real_fstatat();
+#ifdef SYS_newfstatat
     if (!fn) return (int)raw_syscall(SYS_newfstatat, dirfd, (long)path, (long)st, flags, 0, 0);
+#else
+    if (!fn) { errno = ENOSYS; return -1; }
+#endif
     if (t_in_shim > 0 || !maybe_termux_path(path)) return fn(dirfd, path, st, flags);
     char buf[PATH_MAX];
     return fn(dirfd, tr_path_at(dirfd, path, buf, sizeof(buf)), st, flags);
