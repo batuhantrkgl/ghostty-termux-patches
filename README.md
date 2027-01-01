@@ -82,9 +82,11 @@ Measured live via `dumpsys gfxinfo`, `dumpsys meminfo`, and `top` on Android (AR
 | Channel | Status | Notes |
 |---|---|---|
 | **GitHub Releases** | ✅ Live | [Latest release](https://github.com/batuhantrkgl/ghostty-termux-patches/releases/latest) — signed side-by-side `com.batuhantrkgl.ghostty` APKs (`arm64-v8a`, `armeabi-v7a`, & `x86_64`) + `SHA256SUMS.txt` |
+| **F-Droid Repo (Self-Hosted)** | ✅ Live | [Repo page & 1-tap add](https://batuhantrkgl.github.io/ghostty-termux-patches/) — works in **F-Droid**, **Droid-ify**, & **Neo Store** (auto-updated by Buildkite CI) |
 | **Obtainium** | ✅ Live | [1-tap add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/batuhantrkgl/ghostty-termux-patches) for automatic release updates |
-| **IzzyOnDroid** | Ready for submission | Signed release keystore & `com.batuhantrkgl.ghostty` APKs live ([checklist](DISTRIBUTION.md)) |
-| **F-Droid** | Planned | From-source `libghostty-vt` CI build already live; needs full-source packaging & long-lived PAT ([checklist](DISTRIBUTION.md)) |
+| **IzzyOnDroid** | Submitted | [App inclusion request #1310](https://codeberg.org/IzzyOnDroid/repodata/issues/1310) on Codeberg |
+| **F-Droid** | RFP Open | [Request for Packaging #5217](https://gitlab.com/fdroid/rfp/-/work_items/5217) on GitLab |
+| **Awesome-Termux** | PR Open | [T4P4N/Awesome-Termux #18](https://github.com/T4P4N/Awesome-Termux/pull/18) |
 
 Tagged releases (`v*`) are built by **Buildkite** inside `ghcr.io/cirruslabs/android-sdk:35` and published to [GitHub Releases](https://github.com/batuhantrkgl/ghostty-termux-patches/releases).
 

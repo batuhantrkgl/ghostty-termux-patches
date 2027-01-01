@@ -66,7 +66,24 @@ F-Droid builds everything from source on its own infrastructure:
 - [ ] Add `metadata/com.batuhantrkgl.ghostty.yml` MR to `https://gitlab.com/fdroid/fdroiddata`
 - [ ] Enable **Build tags** in Buildkite pipeline settings and replace `GITHUB_TOKEN` with a long-lived fine-grained PAT (`contents: write`)
 
-## 5. Fastlane Metadata Files
+## 5. Self-Hosted F-Droid Repository (Live Now)
+
+Hosted on GitHub Pages (`gh-pages` branch) and automatically updated on every `RELEASE_BUILD=1` build by `tools/publish_fdroid_repo.sh` (or standalone via `FDROID_ONLY=1`):
+
+- **Landing page / 1-tap add:** `https://batuhantrkgl.github.io/ghostty-termux-patches/`
+- **Repo URL:** `https://batuhantrkgl.github.io/ghostty-termux-patches/fdroid/repo`
+- **SHA-256 Fingerprint:** `4E7161F0D4DA63015FFE21E68A2DBFE3BF2C977081120390C9AD4DB4B527FE1C`
+- Works directly in **F-Droid**, **Droid-ify**, and **Neo Store**.
+
+## 6. Community Lists & Other Stores
+
+- [x] **Awesome-Termux PR:** `https://github.com/T4P4N/Awesome-Termux/pull/18`
+- [ ] **`offa/android-foss`:** Wait until 6+ months active development (started Dec 2026 → eligible June 2027) per their `CONTRIBUTING.md`
+- [ ] **APKMirror:** Manual web upload at `https://www.apkmirror.com/apk-upload/`
+- [ ] **AlternativeTo:** Manual listing at `https://alternativeto.net/manage-item/`
+- [ ] **Accrescent:** Optional later onboarding request once F-Droid/IzzyOnDroid settle
+
+## 7. Fastlane Metadata Files
 
 Staged under `fastlane/metadata/android/en-US/`:
 - `title.txt` — App name (`Ghostty for Android`)
