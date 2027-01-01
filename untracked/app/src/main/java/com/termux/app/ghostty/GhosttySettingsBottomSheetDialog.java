@@ -1,6 +1,7 @@
 package com.termux.app.ghostty;
 
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -93,6 +94,8 @@ public final class GhosttySettingsBottomSheetDialog {
         mFontMono = view.findViewById(R.id.ghostty_font_mono);
         mFontSans = view.findViewById(R.id.ghostty_font_sans);
         mFontSerif = view.findViewById(R.id.ghostty_font_serif);
+
+        applyAccentTints();
 
         GhosttyConfig current = loadCurrentConfig();
         bindInitialState(current);
@@ -302,6 +305,28 @@ public final class GhosttySettingsBottomSheetDialog {
         styleCursorButton(mFontMono, "monospace".equalsIgnoreCase(mSelectedFontFamily));
         styleCursorButton(mFontSans, "sans-serif".equalsIgnoreCase(mSelectedFontFamily));
         styleCursorButton(mFontSerif, "serif".equalsIgnoreCase(mSelectedFontFamily));
+    }
+
+    private void applyAccentTints() {
+        ColorStateList accent = ColorStateList.valueOf(ACCENT_COLOR);
+        ColorStateList trackBg = ColorStateList.valueOf(0xFF333945);
+        mFontSizeSeek.setProgressTintList(accent);
+        mFontSizeSeek.setThumbTintList(accent);
+        mFontSizeSeek.setProgressBackgroundTintList(trackBg);
+        mOpacitySeek.setProgressTintList(accent);
+        mOpacitySeek.setThumbTintList(accent);
+        mOpacitySeek.setProgressBackgroundTintList(trackBg);
+
+        int[][] states = new int[][] {
+            new int[] { android.R.attr.state_checked },
+            new int[] {}
+        };
+        ColorStateList switchThumb = new ColorStateList(states, new int[] { ACCENT_COLOR, 0xFFCBD5E1 });
+        ColorStateList switchTrack = new ColorStateList(states, new int[] { 0x667AA2F7, 0xFF3B4261 });
+        for (Switch sw : new Switch[] { mCursorBlinkSwitch, mCopyOnSelectSwitch, mBootScriptsSwitch }) {
+            sw.setThumbTintList(switchThumb);
+            sw.setTrackTintList(switchTrack);
+        }
     }
 
     private void selectCursorStyle(@NonNull GhosttyConfig.CursorStyle style, @NonNull String value) {

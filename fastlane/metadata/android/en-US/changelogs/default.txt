@@ -1,8 +1,4 @@
-v0.1.0:
-- First public release powered by libghostty-vt over termux-app (arm64-v8a & x86_64)
-- Kitty graphics protocol, synchronized output, and OSC 52 clipboard
-- Command Palette (Ctrl+Alt+O), Find overlay, and redesigned Sessions/More/Settings sheets
-- Fixed Android back-gesture conflict and status bar insets
-- Unified TokyoNight theme and flat borderless Extra Keys bar
-- Dual-channel notifications with InboxStyle and bell/exit alerts
-- Performance pass: 38ms -> 15ms p50 frame time, 53.9% -> 28.6% jank, 99MB -> 71MB RAM
+v0.5.13:
+- Tint Settings SeekBars and Switches with TokyoNight #7AA2F7 accent (replaces Material You pink)
+- Derive monotonic versionCode and semver versionName from release tag (e.g. v0.5.13 -> versionCode 5013, versionName 0.5.13) for IzzyOnDroid, F-Droid, and Obtainium compatibility
+- Added 4 real Android 16 phone screenshots and IzzyOnDroid / F-Droid submission drafts

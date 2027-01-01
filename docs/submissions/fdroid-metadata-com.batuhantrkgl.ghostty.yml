@@ -1,0 +1,37 @@
+# Draft F-Droid metadata recipe for https://gitlab.com/fdroid/fdroiddata
+# Note: F-Droid requires building from source (including Zig 0.17.0 + NDK 27.3.13750724
+# for libghostty-vt.a). Adjust Repo/scandelete/prebuild as needed for fdroidserver.
+Categories:
+  - System
+  - Development
+License: GPL-3.0-only
+AuthorName: batuhantrkgl
+SourceCode: https://github.com/batuhantrkgl/ghostty-termux-patches
+IssueTracker: https://github.com/batuhantrkgl/ghostty-termux-patches/issues
+Changelog: https://github.com/batuhantrkgl/ghostty-termux-patches/releases
+
+AutoName: Ghostty for Android
+Summary: Termux terminal powered by libghostty-vt with Kitty graphics and themes
+
+RepoType: git
+Repo: https://github.com/batuhantrkgl/ghostty-termux-patches.git
+
+Builds:
+  - versionName: 0.5.13
+    versionCode: 5013
+    commit: v0.5.13
+    output: dist/termux-app_apt-android-7-release_arm64-v8a.apk
+    prebuild:
+      - git clone https://github.com/termux/termux-app.git build-src
+      - git -C build-src checkout "$(tr -d '[:space:]' < BASE_COMMIT.txt)"
+      - git -C build-src apply ../ghostty-termux.patch
+      - cp -a untracked/. build-src/
+    build:
+      - BUILD_LIBGHOSTTY_VT=1 TERMUX_PACKAGE_NAME=com.batuhantrkgl.ghostty RELEASE_BUILD=1 RELEASE_TAG=v0.5.13 bash tools/ci_build.sh
+    ndk: 27.3.13750724
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+UpdateCheckData: ^v([0-9]+\.[0-9]+\.[0-9]+)$
+CurrentVersion: 0.5.13
+CurrentVersionCode: 5013
