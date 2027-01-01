@@ -52,7 +52,7 @@ IzzyOnDroid is the fastest F-Droid–compatible repository. Requirements:
 - [x] Unique `applicationId` (`com.batuhantrkgl.ghostty`) so it does not collide with `com.termux`
 - [x] Fastlane metadata present (`fastlane/metadata/android/en-US/` — staged in this repo under `fastlane/metadata/android/en-US/` for Ghostty)
 - [x] At least 2 phone screenshots in `fastlane/metadata/android/en-US/images/phoneScreenshots/` (4 screenshots added)
-- [x] Opened submission request on Codeberg: `https://codeberg.org/IzzyOnDroid/repodata/issues/1310` (draft in `docs/submissions/izzyondroid-issue.md`)
+- [x] Submission request on Codeberg: `https://codeberg.org/IzzyOnDroid/repodata/issues/1310` — **declined** (`status/declined`, `llm/substantial`) under IzzyOnDroid's [App Inclusion AI Policy](https://izzyondroid.org/docs/general/AppInclusionPolicy/). Use our self-hosted F-Droid repo (§5) for F-Droid / Droid-ify / Neo Store users instead.
 
 ## 4. Official F-Droid Submission Checklist
 
