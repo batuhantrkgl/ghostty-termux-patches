@@ -52,7 +52,7 @@ IzzyOnDroid is the fastest F-Droid–compatible repository. Requirements:
 - [x] Unique `applicationId` (`com.batuhantrkgl.ghostty`) so it does not collide with `com.termux`
 - [x] Fastlane metadata present (`fastlane/metadata/android/en-US/` — staged in this repo under `fastlane/metadata/android/en-US/` for Ghostty)
 - [x] At least 2 phone screenshots in `fastlane/metadata/android/en-US/images/phoneScreenshots/` (4 screenshots added)
-- [ ] Open a submission request at `https://gitlab.com/IzzyOnDroid/repo/-/issues` with the GitHub release URL and package name
+- [ ] Open a submission request at `https://codeberg.org/IzzyOnDroid/repodata/issues` (draft ready in `docs/submissions/izzyondroid-issue.md`) — IzzyOnDroid moved inclusion requests off GitLab to Codeberg
 
 ## 4. Official F-Droid Submission Checklist
 
@@ -62,7 +62,8 @@ F-Droid builds everything from source on its own infrastructure:
 - [x] Unique `applicationId` (`com.batuhantrkgl.ghostty`)
 - [x] Build `libghostty-vt.a` from pinned Ghostty source commit using Zig + NDK during CI build (`BUILD_LIBGHOSTTY_VT=1`)
 - [x] Remove `testkey_untrusted.jks` from release signing path (already handled by `app/build.gradle`)
-- [ ] Add `metadata/com.batuhantrkgl.ghostty.yml` PR to `https://gitlab.com/fdroid/fdroiddata`
+- [x] Opened F-Droid RFP issue: `https://gitlab.com/fdroid/rfp/-/work_items/5217` (draft metadata recipe in `docs/submissions/fdroid-metadata-com.batuhantrkgl.ghostty.yml`)
+- [ ] Add `metadata/com.batuhantrkgl.ghostty.yml` MR to `https://gitlab.com/fdroid/fdroiddata`
 - [ ] Enable **Build tags** in Buildkite pipeline settings and replace `GITHUB_TOKEN` with a long-lived fine-grained PAT (`contents: write`)
 
 ## 5. Fastlane Metadata Files

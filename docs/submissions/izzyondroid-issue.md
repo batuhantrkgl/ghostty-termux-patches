@@ -1,4 +1,4 @@
-<!-- Submit at: https://gitlab.com/IzzyOnDroid/repo/-/issues/new -->
+<!-- Submit at: https://codeberg.org/IzzyOnDroid/repodata/issues/new -->
 **Title:** Add Ghostty for Android (`com.batuhantrkgl.ghostty`)
 
 * **App Name:** Ghostty for Android
