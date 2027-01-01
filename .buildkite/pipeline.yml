@@ -3,7 +3,28 @@ steps:
     commands:
       - |
         set -euo pipefail
-        chmod +x tools/ci_build.sh tools/publish_release.sh
+        chmod +x tools/ci_build.sh tools/publish_release.sh tools/publish_fdroid_repo.sh
+
+        if [[ "$${FDROID_ONLY:-0}" == "1" ]]; then
+          echo "--- :package: Publishing F-Droid repo (FDROID_ONLY=1)"
+          TEMP_KEYSTORE=""
+          cleanup_keystore() {
+            if [[ -n "$${TEMP_KEYSTORE}" && -f "$${TEMP_KEYSTORE}" ]]; then
+              rm -f "$${TEMP_KEYSTORE}"
+            fi
+          }
+          trap cleanup_keystore EXIT
+          GHOSTTY_KS_B64="$$(buildkite-agent secret get GHOSTTY_SIGNING_KEYSTORE_B64)"
+          TEMP_KEYSTORE="$$PWD/.ghostty-release.jks"
+          printf '%s' "$${GHOSTTY_KS_B64}" | base64 -d > "$${TEMP_KEYSTORE}"
+          SIGNING_KEYSTORE_PATH="$$TEMP_KEYSTORE" \
+          SIGNING_STORE_PASSWORD="$$(buildkite-agent secret get GHOSTTY_SIGNING_STORE_PASSWORD)" \
+          SIGNING_KEY_ALIAS="$$(buildkite-agent secret get GHOSTTY_SIGNING_KEY_ALIAS)" \
+          SIGNING_KEY_PASSWORD="$$(buildkite-agent secret get GHOSTTY_SIGNING_KEY_PASSWORD)" \
+          RELEASE_TAG="$${RELEASE_TAG:-}" \
+            bash tools/publish_fdroid_repo.sh
+          exit 0
+        fi
 
         echo "--- :git: Assembling termux-app + ghostty-termux overlay"
         rm -rf build-src dist
@@ -62,6 +83,14 @@ steps:
         if [[ -n "$${BUILDKITE_TAG:-$${RELEASE_TAG:-}}" ]]; then
           echo "--- :github: Publishing GitHub Release"
           bash tools/publish_release.sh
+          if [[ -n "$${TEMP_KEYSTORE}" && -f "$${TEMP_KEYSTORE}" ]]; then
+            echo "--- :package: Publishing F-Droid repo (gh-pages)"
+            SIGNING_KEYSTORE_PATH="$$TEMP_KEYSTORE" \
+            SIGNING_STORE_PASSWORD="$$(buildkite-agent secret get GHOSTTY_SIGNING_STORE_PASSWORD)" \
+            SIGNING_KEY_ALIAS="$$(buildkite-agent secret get GHOSTTY_SIGNING_KEY_ALIAS)" \
+            SIGNING_KEY_PASSWORD="$$(buildkite-agent secret get GHOSTTY_SIGNING_KEY_PASSWORD)" \
+              bash tools/publish_fdroid_repo.sh
+          fi
         fi
     artifact_paths:
       - "dist/*"
