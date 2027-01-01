@@ -101,12 +101,13 @@ EOF
 chmod 600 "${FDROID_DIR}/config.yml"
 
 echo "==> Running fdroid update in Docker"
-docker run --rm --entrypoint sh \
+docker run --rm \
   -v "${FDROID_DIR}:/fdroid" \
   -v "${KS_PATH}:${KS_PATH}:ro" \
   -w /fdroid \
   registry.gitlab.com/fdroid/docker-executable-fdroidserver:master \
-  -c 'fdroid update --create-metadata --use-date-from-apk && ls -lh repo/'
+  update --create-metadata --use-date-from-apk
+ls -lh "${FDROID_DIR}/repo/"
 
 # Strip secret config before staging into gh-pages.
 rm -f "${FDROID_DIR}/config.yml"
