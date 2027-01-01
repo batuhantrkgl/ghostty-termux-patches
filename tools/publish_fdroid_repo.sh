@@ -75,8 +75,9 @@ if command -v keytool >/dev/null 2>&1; then
   FP="$(keytool -list -v -keystore "${KS_PATH}" -alias "${KEY_ALIAS}" -storepass "${STORE_PASS}" \
     | awk -F'SHA256: ' '/SHA256:/{gsub(/:/,"",$2); gsub(/ /,"",$2); print $2; exit}')"
 else
-  FP="$(docker run --rm -v "${KS_PATH}:${KS_PATH}:ro" registry.gitlab.com/fdroid/docker-executable-fdroidserver:master \
-    keytool -list -v -keystore "${KS_PATH}" -alias "${KEY_ALIAS}" -storepass "${STORE_PASS}" \
+  FP="$(docker run --rm --entrypoint keytool -v "${KS_PATH}:${KS_PATH}:ro" \
+    registry.gitlab.com/fdroid/docker-executable-fdroidserver:master \
+    -list -v -keystore "${KS_PATH}" -alias "${KEY_ALIAS}" -storepass "${STORE_PASS}" \
     | awk -F'SHA256: ' '/SHA256:/{gsub(/:/,"",$2); gsub(/ /,"",$2); print $2; exit}')"
 fi
 if [[ -z "${FP}" ]]; then
@@ -100,12 +101,12 @@ EOF
 chmod 600 "${FDROID_DIR}/config.yml"
 
 echo "==> Running fdroid update in Docker"
-docker run --rm \
+docker run --rm --entrypoint sh \
   -v "${FDROID_DIR}:/fdroid" \
   -v "${KS_PATH}:${KS_PATH}:ro" \
   -w /fdroid \
   registry.gitlab.com/fdroid/docker-executable-fdroidserver:master \
-  sh -c 'fdroid update --create-metadata --use-date-from-apk && ls -lh repo/'
+  -c 'fdroid update --create-metadata --use-date-from-apk && ls -lh repo/'
 
 # Strip secret config before staging into gh-pages.
 rm -f "${FDROID_DIR}/config.yml"
