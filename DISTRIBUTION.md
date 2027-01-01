@@ -51,7 +51,7 @@ IzzyOnDroid is the fastest F-Droid–compatible repository. Requirements:
 - [x] Signed release APKs (no debug keystore) attached to GitHub Releases (`arm64-v8a`, `armeabi-v7a`, `x86_64`)
 - [x] Unique `applicationId` (`com.batuhantrkgl.ghostty`) so it does not collide with `com.termux`
 - [x] Fastlane metadata present (`fastlane/metadata/android/en-US/` — staged in this repo under `fastlane/metadata/android/en-US/` for Ghostty)
-- [ ] At least 2 phone screenshots in `fastlane/metadata/android/en-US/images/phoneScreenshots/`
+- [x] At least 2 phone screenshots in `fastlane/metadata/android/en-US/images/phoneScreenshots/` (4 screenshots added)
 - [ ] Open a submission request at `https://gitlab.com/IzzyOnDroid/repo/-/issues` with the GitHub release URL and package name
 
 ## 4. Official F-Droid Submission Checklist

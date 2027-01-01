@@ -92,7 +92,9 @@ Tagged releases (`v*`) are built by **Buildkite** inside `ghcr.io/cirruslabs/and
 
 ## Screenshots
 
-> Add captures to `docs/screenshots/` (`terminal.png`, `command-palette.png`, `sessions-sheet.png`, `kitty-graphics.png`) to showcase Kitty graphics, TokyoNight sheets, and the flat borderless Extra Keys bar.
+| Terminal & Built-in `Termux:API` | Ghostty Settings | Command Palette | Sessions Sheet |
+| :---: | :---: | :---: | :---: |
+| ![Terminal](docs/screenshots/terminal.png) | ![Settings](docs/screenshots/settings-sheet.png) | ![Command Palette](docs/screenshots/command-palette.png) | ![Sessions](docs/screenshots/sessions-sheet.png) |
 
 ## Restore & Build From Source
 
