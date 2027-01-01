@@ -60,8 +60,13 @@ public final class GhosttySettingsBottomSheetDialog {
     private final TextView mCursorUnderline;
     private final Switch mCursorBlinkSwitch;
     private final Switch mCopyOnSelectSwitch;
+    private final Switch mBootScriptsSwitch;
+    private final TextView mFontMono;
+    private final TextView mFontSans;
+    private final TextView mFontSerif;
 
     private String mSelectedTheme;
+    private String mSelectedFontFamily = "monospace";
     private GhosttyConfig.CursorStyle mSelectedCursorStyle = GhosttyConfig.CursorStyle.BLOCK;
 
     public GhosttySettingsBottomSheetDialog(@NonNull TermuxActivity activity, @NonNull Runnable onConfigChanged) {
@@ -84,6 +89,10 @@ public final class GhosttySettingsBottomSheetDialog {
         mCursorUnderline = view.findViewById(R.id.ghostty_cursor_underline);
         mCursorBlinkSwitch = view.findViewById(R.id.ghostty_cursor_blink_switch);
         mCopyOnSelectSwitch = view.findViewById(R.id.ghostty_copy_on_select_switch);
+        mBootScriptsSwitch = view.findViewById(R.id.ghostty_boot_scripts_switch);
+        mFontMono = view.findViewById(R.id.ghostty_font_mono);
+        mFontSans = view.findViewById(R.id.ghostty_font_sans);
+        mFontSerif = view.findViewById(R.id.ghostty_font_serif);
 
         GhosttyConfig current = loadCurrentConfig();
         bindInitialState(current);
@@ -128,6 +137,9 @@ public final class GhosttySettingsBottomSheetDialog {
 
         mCursorBlinkSwitch.setChecked(Boolean.TRUE.equals(config.getCursorStyleBlink()));
         mCopyOnSelectSwitch.setChecked(config.isCopyOnSelect());
+        mBootScriptsSwitch.setChecked(GhosttyBootRunner.isBootEnabled(mActivity));
+        mSelectedFontFamily = config.getFontFamily() != null ? config.getFontFamily() : "monospace";
+        updateFontButtons();
     }
 
     private void populateThemeStrip() {
@@ -271,6 +283,25 @@ public final class GhosttySettingsBottomSheetDialog {
 
         mCopyOnSelectSwitch.setOnCheckedChangeListener((btn, checked) ->
             persistAndReload("copy-on-select", checked ? "true" : "false"));
+
+        mBootScriptsSwitch.setOnCheckedChangeListener((btn, checked) ->
+            GhosttyBootRunner.setBootEnabled(mActivity, checked));
+
+        mFontMono.setOnClickListener(v -> selectFontFamily("monospace"));
+        mFontSans.setOnClickListener(v -> selectFontFamily("sans-serif"));
+        mFontSerif.setOnClickListener(v -> selectFontFamily("serif"));
+    }
+
+    private void selectFontFamily(@NonNull String family) {
+        mSelectedFontFamily = family;
+        updateFontButtons();
+        persistAndReload("font-family", family);
+    }
+
+    private void updateFontButtons() {
+        styleCursorButton(mFontMono, "monospace".equalsIgnoreCase(mSelectedFontFamily));
+        styleCursorButton(mFontSans, "sans-serif".equalsIgnoreCase(mSelectedFontFamily));
+        styleCursorButton(mFontSerif, "serif".equalsIgnoreCase(mSelectedFontFamily));
     }
 
     private void selectCursorStyle(@NonNull GhosttyConfig.CursorStyle style, @NonNull String value) {

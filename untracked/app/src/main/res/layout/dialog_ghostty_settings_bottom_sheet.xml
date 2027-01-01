@@ -217,8 +217,7 @@
             android:layout_width="match_parent"
             android:layout_height="44dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:layout_marginBottom="16dp">
+            android:orientation="horizontal">
 
             <TextView
                 android:layout_width="0dp"
@@ -232,6 +231,81 @@
                 android:id="@+id/ghostty_copy_on_select_switch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Run ~/.termux/boot on Startup"
+                android:textColor="#E0E0E0"
+                android:textSize="14sp" />
+
+            <Switch
+                android:id="@+id/ghostty_boot_scripts_switch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <!-- Font Family -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="FONT FAMILY"
+            android:textColor="#7AA2F7"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.08"
+            android:layout_marginBottom="8dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:id="@+id/ghostty_font_mono"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="Mono"
+                android:textColor="#F5F5F5"
+                android:textSize="12sp"
+                android:background="@drawable/bg_pill_secondary"
+                android:layout_marginEnd="6dp" />
+
+            <TextView
+                android:id="@+id/ghostty_font_sans"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="Sans"
+                android:textColor="#F5F5F5"
+                android:textSize="12sp"
+                android:background="@drawable/bg_pill_secondary"
+                android:layout_marginHorizontal="3dp" />
+
+            <TextView
+                android:id="@+id/ghostty_font_serif"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="Serif"
+                android:textColor="#F5F5F5"
+                android:textSize="12sp"
+                android:background="@drawable/bg_pill_secondary"
+                android:layout_marginStart="6dp" />
         </LinearLayout>
 
         <!-- Action buttons -->

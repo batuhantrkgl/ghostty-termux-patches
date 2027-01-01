@@ -84,6 +84,37 @@ index 7365abb..ee40599 100644
 +    public void onClipboardWrite(int, java.lang.String, byte[]);
 +    public void onPwdChanged(java.lang.String);
 +}
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 1d0dfe1..564d2d8 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -32,6 +32,7 @@
+     <uses-permission android:name="android.permission.READ_LOGS" />
+     <uses-permission android:name="android.permission.DUMP" />
+     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
++    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+@@ -192,6 +193,18 @@
+             android:name=".shared.activities.ReportActivity$ReportActivityBroadcastReceiver"
+             android:exported="false" />
+ 
++        <receiver
++            android:name=".app.ghostty.GhosttyShortcutWidgetProvider"
++            android:exported="false"
++            android:label="Ghostty Shortcuts">
++            <intent-filter>
++                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
++            </intent-filter>
++            <meta-data
++                android:name="android.appwidget.provider"
++                android:resource="@xml/ghostty_shortcut_widget_info" />
++        </receiver>
++
+ 
+         <service
+             android:name=".app.TermuxService"
 diff --git a/app/src/main/java/com/termux/app/RunCommandService.java b/app/src/main/java/com/termux/app/RunCommandService.java
 index 4f19afe..3170a1a 100644
 --- a/app/src/main/java/com/termux/app/RunCommandService.java
@@ -98,7 +129,7 @@ index 4f19afe..3170a1a 100644
          // Set background color for small notification icon
          builder.setColor(0xFF607D8B);
 diff --git a/app/src/main/java/com/termux/app/TermuxActivity.java b/app/src/main/java/com/termux/app/TermuxActivity.java
-index 0c9f741..a02adab 100644
+index 0c9f741..9892a82 100644
 --- a/app/src/main/java/com/termux/app/TermuxActivity.java
 +++ b/app/src/main/java/com/termux/app/TermuxActivity.java
 @@ -28,6 +28,12 @@ import android.widget.Toast;
@@ -186,6 +217,25 @@ index 0c9f741..a02adab 100644
          if (session != null) {
              session.reset();
              showToast(getResources().getString(R.string.msg_terminal_reset), true);
+@@ -740,12 +762,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+         try {
+             startActivity(stylingIntent);
+         } catch (ActivityNotFoundException | IllegalArgumentException e) {
+-            // The startActivity() call is not documented to throw IllegalArgumentException.
+-            // However, crash reporting shows that it sometimes does, so catch it here.
+-            new AlertDialog.Builder(this).setMessage(getString(R.string.error_styling_not_installed))
+-                .setPositiveButton(R.string.action_styling_install,
+-                    (dialog, which) -> ActivityUtils.startActivity(this, new Intent(Intent.ACTION_VIEW, Uri.parse(TermuxConstants.TERMUX_STYLING_FDROID_PACKAGE_URL))))
+-                .setNegativeButton(android.R.string.cancel, null).show();
++            // Fall back to Ghostty's built-in theme/font settings instead of a dead F-Droid link.
++            new GhosttySettingsBottomSheetDialog(this, () -> {
++                if (mTermuxTerminalSessionActivityClient != null) {
++                    mTermuxTerminalSessionActivityClient.checkForFontAndColors();
++                }
++            }).show();
+         }
+     }
+     private void toggleKeepScreenOn() {
 @@ -837,6 +859,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
          return (DrawerLayout) findViewById(R.id.drawer_layout);
      }
@@ -219,8 +269,30 @@ index 0c9f741..a02adab 100644
  
      public ViewPager getTerminalToolbarViewPager() {
          return (ViewPager) findViewById(R.id.terminal_toolbar_view_pager);
+diff --git a/app/src/main/java/com/termux/app/TermuxApplication.java b/app/src/main/java/com/termux/app/TermuxApplication.java
+index 1123abf..0353040 100644
+--- a/app/src/main/java/com/termux/app/TermuxApplication.java
++++ b/app/src/main/java/com/termux/app/TermuxApplication.java
+@@ -4,6 +4,7 @@ import android.app.Application;
+ import android.content.Context;
+ 
+ import com.termux.BuildConfig;
++import com.termux.app.ghostty.GhosttyApiSocketServer;
+ import com.termux.shared.errors.Error;
+ import com.termux.shared.logger.Logger;
+ import com.termux.shared.termux.TermuxBootstrap;
+@@ -61,6 +62,9 @@ public class TermuxApplication extends Application {
+ 
+             // Setup termux-am-socket server
+             TermuxAmSocketServer.setupTermuxAmSocketServer(context);
++
++            // Setup built-in Ghostty Termux:API socket server
++            GhosttyApiSocketServer.start(context);
+         } else {
+             Logger.logErrorExtended(LOG_TAG, "Termux files directory is not accessible\n" + error);
+         }
 diff --git a/app/src/main/java/com/termux/app/TermuxInstaller.java b/app/src/main/java/com/termux/app/TermuxInstaller.java
-index b141499..4b6b0ba 100644
+index b141499..dc54d46 100644
 --- a/app/src/main/java/com/termux/app/TermuxInstaller.java
 +++ b/app/src/main/java/com/termux/app/TermuxInstaller.java
 @@ -2,7 +2,6 @@ package com.termux.app;
@@ -255,7 +327,7 @@ index b141499..4b6b0ba 100644
      /** Performs bootstrap setup if necessary. */
      static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
          String bootstrapErrorMessage;
-@@ -107,6 +116,53 @@ final class TermuxInstaller {
+@@ -107,6 +116,55 @@ final class TermuxInstaller {
              if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                  Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
              } else {
@@ -297,6 +369,8 @@ index b141499..4b6b0ba 100644
 +                        TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                    }
 +                    ensureCloneAmShim(new File(TERMUX_PREFIX_DIR_PATH), TermuxConstants.TERMUX_PACKAGE_NAME, loggerSink);
++                    String ghosttyApiBin = new File(activity.getApplicationInfo().nativeLibraryDir, "libghostty-api.so").getAbsolutePath();
++                    ensureCloneApiShims(new File(TERMUX_PREFIX_DIR_PATH), TermuxConstants.TERMUX_PACKAGE_NAME, ghosttyApiBin, loggerSink);
 +                    patchCloneLoginIfNeeded(new File(TERMUX_PREFIX_DIR_PATH), loggerSink);
 +                    if (ensureCloneRunpathPatched(expectedDpkg, new File(TERMUX_PREFIX_DIR_PATH), loggerSink)) {
 +                        TermuxShellEnvironment.writeEnvironmentToFile(activity);
@@ -309,7 +383,7 @@ index b141499..4b6b0ba 100644
                  whenDone.run();
                  return;
              }
-@@ -114,129 +170,595 @@ final class TermuxInstaller {
+@@ -114,129 +172,646 @@ final class TermuxInstaller {
              Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" does not exist but another file exists at its destination.");
          }
  
@@ -522,6 +596,8 @@ index b141499..4b6b0ba 100644
 +                    generateCloneAptConfig(activity, sink);
 +                    patchClonePrefixReferences(sink);
 +                    ensureCloneAmShim(new File(TERMUX_PREFIX_DIR_PATH), TermuxConstants.TERMUX_PACKAGE_NAME, sink);
++                    String ghosttyApiBinFresh = new File(activity.getApplicationInfo().nativeLibraryDir, "libghostty-api.so").getAbsolutePath();
++                    ensureCloneApiShims(new File(TERMUX_PREFIX_DIR_PATH), TermuxConstants.TERMUX_PACKAGE_NAME, ghosttyApiBinFresh, sink);
 +                    patchCloneLoginIfNeeded(new File(TERMUX_PREFIX_DIR_PATH), sink);
 +                    String dpkgGhosttyFresh = new File(activity.getApplicationInfo().nativeLibraryDir, "libdpkg-ghostty.so").getAbsolutePath();
 +                    ensureCloneRunpathPatched(new File(dpkgGhosttyFresh).canExecute() ? dpkgGhosttyFresh : null,
@@ -533,11 +609,7 @@ index b141499..4b6b0ba 100644
 +
 +                Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 +                sink.log("Writing shell environment...");
- 
--                    if (symlinks.isEmpty())
--                        throw new RuntimeException("No SYMLINKS.txt encountered");
--                    for (Pair<String, String> symlink : symlinks) {
--                        Os.symlink(symlink.first, symlink.second);
++
 +                // Recreate env file since termux prefix was wiped earlier
 +                TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +                sink.log("Bootstrap installation complete.");
@@ -575,7 +647,7 @@ index b141499..4b6b0ba 100644
 +                    if (!java.nio.file.Files.isSymbolicLink(binDpkg.toPath()) || !dpkgGhostty.equals(Os.readlink(binDpkg.getAbsolutePath()))) {
 +                        binDpkg.delete();
 +                        Os.symlink(dpkgGhostty, binDpkg.getAbsolutePath());
-                     }
++                    }
 +                } catch (Exception e) {
 +                    sink.log("[WARN] Failed linking bin/dpkg to libdpkg-ghostty.so: " + e.getMessage());
 +                }
@@ -589,8 +661,7 @@ index b141499..4b6b0ba 100644
 +            sink.log("[WARN] Failed to write apt.conf: " + e.getMessage());
 +        }
 +    }
- 
--                    Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
++
 +    private static void patchClonePrefixReferences(@NonNull LogSink sink) {
 +        String oldPrefix = "/data/data/com.termux/files/usr";
 +        String newPrefix = TERMUX_PREFIX_DIR_PATH;
@@ -618,8 +689,10 @@ index b141499..4b6b0ba 100644
 +            }
 +        }
  
--                    if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
--                        throw new RuntimeException("Moving termux prefix staging to prefix directory failed");
+-                    if (symlinks.isEmpty())
+-                        throw new RuntimeException("No SYMLINKS.txt encountered");
+-                    for (Pair<String, String> symlink : symlinks) {
+-                        Os.symlink(symlink.first, symlink.second);
 +        int patched = 0;
 +        for (File file : targets) {
 +            if (!file.isFile()) continue;
@@ -634,11 +707,11 @@ index b141499..4b6b0ba 100644
 +                    boolean wasExec = file.canExecute();
 +                    try (FileOutputStream out = new FileOutputStream(file)) {
 +                        out.write(updated.getBytes(StandardCharsets.UTF_8));
-                     }
++                    }
 +                    if (wasExec) {
 +                        //noinspection OctalInteger
 +                        Os.chmod(file.getAbsolutePath(), 0700);
-+                    }
+                     }
 +                    patched++;
 +                }
 +            } catch (Exception e) {
@@ -647,8 +720,7 @@ index b141499..4b6b0ba 100644
 +        }
 +        sink.log("Patched " + patched + " config/script file(s) for " + TermuxConstants.TERMUX_PACKAGE_NAME);
 +    }
- 
--                    Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
++
 +    @Nullable
 +    private static String readUtf8FileOrNull(@NonNull File file) {
 +        if (!file.isFile()) return null;
@@ -659,8 +731,7 @@ index b141499..4b6b0ba 100644
 +        }
 +    }
  
--                    // Recreate env file since termux prefix was wiped earlier
--                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
+-                    Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
 +    static final String GHOSTTY_AM_SHIM_MARKER = "# GHOSTTY_AM_SHIM";
 +
 +    static String buildAmShimScript(@NonNull String pkgName, @NonNull String prefix) {
@@ -714,7 +785,8 @@ index b141499..4b6b0ba 100644
 +            "exec \"$AM_SOCKET_BIN\" \"$CMD\"\n";
 +    }
  
--                    activity.runOnUiThread(whenDone);
+-                    if (!TERMUX_STAGING_PREFIX_DIR.renameTo(TERMUX_PREFIX_DIR)) {
+-                        throw new RuntimeException("Moving termux prefix staging to prefix directory failed");
 +    static void ensureCloneAmShim(@NonNull File prefixDir, @NonNull String pkgName, @NonNull LogSink sink) {
 +        if ("com.termux".equals(pkgName) || !prefixDir.isDirectory()) return;
 +        File amApk = new File(prefixDir, "libexec/termux-am/am.apk");
@@ -742,9 +814,57 @@ index b141499..4b6b0ba 100644
 +            sink.log("[WARN] Failed installing bin/am shim: " + e.getMessage());
 +        }
 +    }
++
++    private static final String GHOSTTY_API_SHIM_MARKER = "# ghostty-api-shim-v1";
++
++    /**
++     * Installs thin {@code $PREFIX/bin/termux-*} wrappers backed by {@code libghostty-api.so}
++     * and {@link com.termux.app.ghostty.GhosttyApiSocketServer}. Never overwrites real
++     * {@code termux-api} binaries installed by the user.
++     */
++    static void ensureCloneApiShims(@NonNull File prefixDir,
++                                    @NonNull String pkgName,
++                                    @Nullable String apiBinPath,
++                                    @NonNull LogSink sink) {
++        if (apiBinPath == null || apiBinPath.isEmpty() || !new File(apiBinPath).canExecute() || !prefixDir.isDirectory()) {
++            return;
++        }
++        File binDir = new File(prefixDir, "bin");
++        if (!binDir.exists() && !binDir.mkdirs()) return;
++        int installed = 0;
++        for (String subcmd : com.termux.app.ghostty.GhosttyApiSocketServer.SUPPORTED_COMMANDS) {
++            String binName = "termux-" + subcmd;
++            File target = new File(binDir, binName);
++            try {
++                if (target.exists()) {
++                    String existing = readUtf8FileOrNull(target);
++                    if (existing == null || !existing.contains(GHOSTTY_API_SHIM_MARKER)) {
++                        continue; // Respect user-installed termux-api package or custom script
++                    }
++                    String expected = com.termux.app.ghostty.GhosttyApiProtocol.buildShimScript(pkgName, apiBinPath, subcmd);
++                    if (expected.equals(existing)) continue;
++                    try (FileOutputStream out = new FileOutputStream(target)) {
++                        out.write(expected.getBytes(StandardCharsets.UTF_8));
+                     }
++                } else {
++                    String expected = com.termux.app.ghostty.GhosttyApiProtocol.buildShimScript(pkgName, apiBinPath, subcmd);
++                    try (FileOutputStream out = new FileOutputStream(target)) {
++                        out.write(expected.getBytes(StandardCharsets.UTF_8));
++                    }
++                }
++                //noinspection OctalInteger
++                Os.chmod(target.getAbsolutePath(), 0700);
++                installed++;
++            } catch (Exception e) {
++                sink.log("[WARN] Failed installing " + binName + " shim: " + e.getMessage());
++            }
++        }
++        if (installed > 0) {
++            sink.log("Installed/updated " + installed + " built-in Ghostty termux-* API shim(s)");
++        }
++    }
  
--                } catch (final Exception e) {
--                    showBootstrapErrorDialog(activity, whenDone, Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
+-                    Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 +    static String patchLoginScriptContent(@NonNull String content) {
 +        if (content.contains("GHOSTTY_COMPAT_SO")) return content;
 +        return content.replace(
@@ -752,14 +872,8 @@ index b141499..4b6b0ba 100644
 +            "export LD_PRELOAD=\"${GHOSTTY_COMPAT_SO:+$GHOSTTY_COMPAT_SO:}");
 +    }
  
--                } finally {
--                    activity.runOnUiThread(() -> {
--                        try {
--                            progress.dismiss();
--                        } catch (RuntimeException e) {
--                            // Activity already dismissed - ignore.
--                        }
--                    });
+-                    // Recreate env file since termux prefix was wiped earlier
+-                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
 +    private static void patchCloneLoginIfNeeded(@NonNull File prefixDir, @NonNull LogSink sink) {
 +        File loginFile = new File(prefixDir, "bin/login");
 +        if (!loginFile.isFile()) return;
@@ -778,14 +892,17 @@ index b141499..4b6b0ba 100644
 +            sink.log("[WARN] Failed patching bin/login: " + e.getMessage());
 +        }
 +    }
-+
+ 
+-                    activity.runOnUiThread(whenDone);
 +    static boolean needsCloneDefaultMirror(@NonNull File prefixDir) {
 +        File defaultMirror = new File(prefixDir, "etc/termux/mirrors/default");
 +        File chosenMirrors = new File(prefixDir, "etc/termux/chosen_mirrors");
 +        return defaultMirror.isFile() &&
 +            !java.nio.file.Files.exists(chosenMirrors.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS);
 +    }
-+
+ 
+-                } catch (final Exception e) {
+-                    showBootstrapErrorDialog(activity, whenDone, Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
 +    static void ensureCloneDefaultMirror(@NonNull File prefixDir, @NonNull LogSink sink) {
 +        if (!needsCloneDefaultMirror(prefixDir)) return;
 +        File chosenMirrors = new File(prefixDir, "etc/termux/chosen_mirrors");
@@ -796,7 +913,15 @@ index b141499..4b6b0ba 100644
 +            sink.log("[WARN] Failed selecting default mirror: " + e.getMessage());
 +        }
 +    }
-+
+ 
+-                } finally {
+-                    activity.runOnUiThread(() -> {
+-                        try {
+-                            progress.dismiss();
+-                        } catch (RuntimeException e) {
+-                            // Activity already dismissed - ignore.
+-                        }
+-                    });
 +    static final String RUNPATH_MARKER_REL = "etc/.ghostty-runpath-v1";
 +    static final String TEXT_RELOC_MARKER_REL = "etc/.ghostty-text-reloc-v1";
 +
@@ -1112,6 +1237,26 @@ index 8025d0b..8c20af7 100644
      }
  
      /** Update the shown foreground service notification after making any changes that affect it. */
+diff --git a/app/src/main/java/com/termux/app/event/SystemEventReceiver.java b/app/src/main/java/com/termux/app/event/SystemEventReceiver.java
+index efc710f..27e300f 100644
+--- a/app/src/main/java/com/termux/app/event/SystemEventReceiver.java
++++ b/app/src/main/java/com/termux/app/event/SystemEventReceiver.java
+@@ -9,6 +9,7 @@ import android.net.Uri;
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
++import com.termux.app.ghostty.GhosttyBootRunner;
+ import com.termux.shared.data.IntentUtils;
+ import com.termux.shared.logger.Logger;
+ import com.termux.shared.termux.TermuxUtils;
+@@ -53,6 +54,7 @@ public class SystemEventReceiver extends BroadcastReceiver {
+ 
+     public synchronized void onActionBootCompleted(@NonNull Context context, @NonNull Intent intent) {
+         TermuxShellManager.onActionBootCompleted(context, intent);
++        GhosttyBootRunner.onBootCompleted(context);
+     }
+ 
+     public synchronized void onActionPackageUpdated(@NonNull Context context, @NonNull Intent intent) {
 diff --git a/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java b/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java
 index 61935d9..04c22a4 100644
 --- a/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java
@@ -7105,7 +7250,7 @@ index e316ec0..d7baf47 100644
  
          sendResultToClient(localSocketManager, clientSocket, 0, stdout.toString(), stderr.toString());
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java b/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
-index 534936f..9101139 100644
+index 534936f..d231876 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
 +++ b/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java
 @@ -349,7 +349,7 @@ public final class TermuxConstants {
@@ -7117,6 +7262,69 @@ index 534936f..9101139 100644
      /** Termux GitHub repo name */
      public static final String TERMUX_GITHUB_REPO_NAME = "termux-app"; // Default: "termux-app"
      /** Termux GitHub repo url */
+@@ -360,6 +360,8 @@ public final class TermuxConstants {
+     public static final String TERMUX_FDROID_PACKAGE_URL = FDROID_PACKAGES_BASE_URL + "/" + TERMUX_PACKAGE_NAME; // Default: "https://f-droid.org/en/packages/com.termux"
+ 
+ 
++    private static final String GHOSTTY_RELEASES_URL = "https://github.com/batuhantrkgl/ghostty-termux-patches/releases";
++
+     /** Termux:API app name */
+     public static final String TERMUX_API_APP_NAME = "Termux:API"; // Default: "Termux:API"
+     /** Termux:API app package name */
+@@ -371,7 +373,7 @@ public final class TermuxConstants {
+     /** Termux:API GitHub issues repo url */
+     public static final String TERMUX_API_GITHUB_ISSUES_REPO_URL = TERMUX_API_GITHUB_REPO_URL + "/issues"; // Default: "https://github.com/termux/termux-api/issues"
+     /** Termux:API F-Droid package url */
+-    public static final String TERMUX_API_FDROID_PACKAGE_URL = FDROID_PACKAGES_BASE_URL + "/" + TERMUX_API_PACKAGE_NAME; // Default: "https://f-droid.org/en/packages/com.termux.api"
++    public static final String TERMUX_API_FDROID_PACKAGE_URL = "com.termux".equals(TERMUX_PACKAGE_NAME) ? (FDROID_PACKAGES_BASE_URL + "/" + TERMUX_API_PACKAGE_NAME) : GHOSTTY_RELEASES_URL; // Default: "https://f-droid.org/en/packages/com.termux.api"
+ 
+ 
+     /** Termux:Boot app name */
+@@ -385,7 +387,7 @@ public final class TermuxConstants {
+     /** Termux:Boot GitHub issues repo url */
+     public static final String TERMUX_BOOT_GITHUB_ISSUES_REPO_URL = TERMUX_BOOT_GITHUB_REPO_URL + "/issues"; // Default: "https://github.com/termux/termux-boot/issues"
+     /** Termux:Boot F-Droid package url */
+-    public static final String TERMUX_BOOT_FDROID_PACKAGE_URL = FDROID_PACKAGES_BASE_URL + "/" + TERMUX_BOOT_PACKAGE_NAME; // Default: "https://f-droid.org/en/packages/com.termux.boot"
++    public static final String TERMUX_BOOT_FDROID_PACKAGE_URL = "com.termux".equals(TERMUX_PACKAGE_NAME) ? (FDROID_PACKAGES_BASE_URL + "/" + TERMUX_BOOT_PACKAGE_NAME) : GHOSTTY_RELEASES_URL; // Default: "https://f-droid.org/en/packages/com.termux.boot"
+ 
+ 
+     /** Termux:Float app name */
+@@ -399,7 +401,7 @@ public final class TermuxConstants {
+     /** Termux:Float GitHub issues repo url */
+     public static final String TERMUX_FLOAT_GITHUB_ISSUES_REPO_URL = TERMUX_FLOAT_GITHUB_REPO_URL + "/issues"; // Default: "https://github.com/termux/termux-float/issues"
+     /** Termux:Float F-Droid package url */
+-    public static final String TERMUX_FLOAT_FDROID_PACKAGE_URL = FDROID_PACKAGES_BASE_URL + "/" + TERMUX_FLOAT_PACKAGE_NAME; // Default: "https://f-droid.org/en/packages/com.termux.window"
++    public static final String TERMUX_FLOAT_FDROID_PACKAGE_URL = "com.termux".equals(TERMUX_PACKAGE_NAME) ? (FDROID_PACKAGES_BASE_URL + "/" + TERMUX_FLOAT_PACKAGE_NAME) : GHOSTTY_RELEASES_URL; // Default: "https://f-droid.org/en/packages/com.termux.window"
+ 
+ 
+     /** Termux:Styling app name */
+@@ -413,7 +415,7 @@ public final class TermuxConstants {
+     /** Termux:Styling GitHub issues repo url */
+     public static final String TERMUX_STYLING_GITHUB_ISSUES_REPO_URL = TERMUX_STYLING_GITHUB_REPO_URL + "/issues"; // Default: "https://github.com/termux/termux-styling/issues"
+     /** Termux:Styling F-Droid package url */
+-    public static final String TERMUX_STYLING_FDROID_PACKAGE_URL = FDROID_PACKAGES_BASE_URL + "/" + TERMUX_STYLING_PACKAGE_NAME; // Default: "https://f-droid.org/en/packages/com.termux.styling"
++    public static final String TERMUX_STYLING_FDROID_PACKAGE_URL = "com.termux".equals(TERMUX_PACKAGE_NAME) ? (FDROID_PACKAGES_BASE_URL + "/" + TERMUX_STYLING_PACKAGE_NAME) : GHOSTTY_RELEASES_URL; // Default: "https://f-droid.org/en/packages/com.termux.styling"
+ 
+ 
+     /** Termux:Tasker app name */
+@@ -427,7 +429,7 @@ public final class TermuxConstants {
+     /** Termux:Tasker GitHub issues repo url */
+     public static final String TERMUX_TASKER_GITHUB_ISSUES_REPO_URL = TERMUX_TASKER_GITHUB_REPO_URL + "/issues"; // Default: "https://github.com/termux/termux-tasker/issues"
+     /** Termux:Tasker F-Droid package url */
+-    public static final String TERMUX_TASKER_FDROID_PACKAGE_URL = FDROID_PACKAGES_BASE_URL + "/" + TERMUX_TASKER_PACKAGE_NAME; // Default: "https://f-droid.org/en/packages/com.termux.tasker"
++    public static final String TERMUX_TASKER_FDROID_PACKAGE_URL = "com.termux".equals(TERMUX_PACKAGE_NAME) ? (FDROID_PACKAGES_BASE_URL + "/" + TERMUX_TASKER_PACKAGE_NAME) : GHOSTTY_RELEASES_URL; // Default: "https://f-droid.org/en/packages/com.termux.tasker"
+ 
+ 
+     /** Termux:Widget app name */
+@@ -441,7 +443,7 @@ public final class TermuxConstants {
+     /** Termux:Widget GitHub issues repo url */
+     public static final String TERMUX_WIDGET_GITHUB_ISSUES_REPO_URL = TERMUX_WIDGET_GITHUB_REPO_URL + "/issues"; // Default: "https://github.com/termux/termux-widget/issues"
+     /** Termux:Widget F-Droid package url */
+-    public static final String TERMUX_WIDGET_FDROID_PACKAGE_URL = FDROID_PACKAGES_BASE_URL + "/" + TERMUX_WIDGET_PACKAGE_NAME; // Default: "https://f-droid.org/en/packages/com.termux.widget"
++    public static final String TERMUX_WIDGET_FDROID_PACKAGE_URL = "com.termux".equals(TERMUX_PACKAGE_NAME) ? (FDROID_PACKAGES_BASE_URL + "/" + TERMUX_WIDGET_PACKAGE_NAME) : GHOSTTY_RELEASES_URL; // Default: "https://f-droid.org/en/packages/com.termux.widget"
+ 
+ 
+ 
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
 index 4fbbf1e..3b37397 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java

@@ -34,6 +34,12 @@ if [[ -x "${NDK_BIN}/aarch64-linux-android24-clang" ]]; then
           app/src/main/cpp/dpkg_ghostty.c \
           -o "app/src/main/jniLibs/${abi}/libdpkg-ghostty.so"
       fi
+      if [[ -f app/src/main/cpp/ghostty_api.c ]]; then
+        "${NDK_BIN}/${cc}" -O2 -Wall -Wextra -Werror -std=c11 -fPIE -pie \
+          -Wl,-z,max-page-size=16384 \
+          app/src/main/cpp/ghostty_api.c \
+          -o "app/src/main/jniLibs/${abi}/libghostty-api.so"
+      fi
       if [[ -f app/src/main/cpp/ghostty_compat.c ]]; then
         "${NDK_BIN}/${cc}" -O2 -Wall -Wextra -Werror -std=c11 -fPIC -shared \
           -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-builtin \
@@ -51,11 +57,11 @@ if [[ -x "${NDK_BIN}/aarch64-linux-android24-clang" ]]; then
   compile_native_abi "armeabi-v7a" "armv7a-linux-androideabi24-clang" "arm"
   compile_native_abi "x86"         "i686-linux-android24-clang"      "i686"
   compile_native_abi "x86_64"      "x86_64-linux-android24-clang"    "x86_64"
-  ls -lh app/src/main/jniLibs/*/libdpkg-ghostty.so app/src/main/jniLibs/*/libghostty-compat.so 2>/dev/null || true
+  ls -lh app/src/main/jniLibs/*/libdpkg-ghostty.so app/src/main/jniLibs/*/libghostty-api.so app/src/main/jniLibs/*/libghostty-compat.so 2>/dev/null || true
 
   if [[ -x "${NDK_BIN}/llvm-readelf" && -x "${NDK_BIN}/llvm-nm" ]]; then
     echo "==> Verifying ELF alignment, DT_NEEDED, and API-24 symbols"
-    for so in app/src/main/jniLibs/*/libghostty-compat.so app/src/main/jniLibs/*/libdpkg-ghostty.so; do
+    for so in app/src/main/jniLibs/*/libghostty-compat.so app/src/main/jniLibs/*/libdpkg-ghostty.so app/src/main/jniLibs/*/libghostty-api.so; do
       [[ -f "${so}" ]] || continue
       bad_align="$("${NDK_BIN}/llvm-readelf" -lW "${so}" | awk '/^ *LOAD /{if ($NF != "0x4000" && $NF != "0x10000") print $0}')"
       if [[ -n "${bad_align}" ]]; then
@@ -100,6 +106,11 @@ fi
 if [[ -f /workspace/tools/test_ghostty_compat.sh ]]; then
   echo "==> Running native C libghostty-compat.so LD_PRELOAD test suite"
   bash /workspace/tools/test_ghostty_compat.sh
+fi
+
+if [[ -f /workspace/tools/test_ghostty_api.sh ]]; then
+  echo "==> Running native C ghostty-api IPC test suite"
+  bash /workspace/tools/test_ghostty_api.sh
 fi
 
 echo "==> Running unit tests (:terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest)"

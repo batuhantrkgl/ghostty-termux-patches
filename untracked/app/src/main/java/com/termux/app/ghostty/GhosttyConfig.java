@@ -127,7 +127,56 @@ public final class GhosttyConfig {
         boolean isDarkMode = (context.getResources().getConfiguration().uiMode
             & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO;
         ThemeProvider provider = createDefaultThemeProvider(context.getAssets(), getUserThemesDir());
-        return load(getDefaultConfigFile(), provider, isDarkMode);
+        GhosttyConfig cfg = load(getDefaultConfigFile(), provider, isDarkMode);
+        File colorsProps = TermuxConstants.TERMUX_COLOR_PROPERTIES_FILE;
+        if (colorsProps != null && colorsProps.isFile()) {
+            try (InputStream in = new FileInputStream(colorsProps);
+                 Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+                GhosttyConfig termuxDefaults = parseTermuxColorsProperties(reader);
+                termuxDefaults.applyOverridesFrom(cfg);
+                return termuxDefaults;
+            } catch (IOException ignored) {
+            }
+        }
+        return cfg;
+    }
+
+    /**
+     * Parses a Termux {@code colors.properties} file ({@code background}, {@code foreground},
+     * {@code cursor}, {@code color0}..{@code color15}) as a {@link GhosttyConfig} base layer.
+     */
+    @NonNull
+    public static GhosttyConfig parseTermuxColorsProperties(@NonNull Reader reader) throws IOException {
+        GhosttyConfig cfg = new GhosttyConfig();
+        BufferedReader br = (reader instanceof BufferedReader)
+            ? (BufferedReader) reader
+            : new BufferedReader(reader);
+        String line;
+        while ((line = br.readLine()) != null) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) continue;
+            int sep = trimmed.indexOf('=');
+            if (sep <= 0) sep = trimmed.indexOf(':');
+            if (sep <= 0) continue;
+            String key = trimmed.substring(0, sep).trim().toLowerCase(Locale.US);
+            String value = stripQuotes(trimmed.substring(sep + 1).trim());
+            Integer color = parseColorOrNull(value);
+            if (color == null) continue;
+            if ("background".equals(key)) {
+                cfg.mBackground = color;
+            } else if ("foreground".equals(key)) {
+                cfg.mForeground = color;
+            } else if ("cursor".equals(key)) {
+                cfg.mCursorColor = color;
+            } else if (key.startsWith("color")) {
+                try {
+                    int idx = Integer.parseInt(key.substring(5));
+                    if (idx >= 0 && idx < 256) cfg.mPalette.put(idx, color);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return cfg;
     }
 
     /**
