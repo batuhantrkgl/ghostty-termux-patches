@@ -48,9 +48,9 @@ Obtainium picks up APKs directly from GitHub Releases and notifies users on new 
 
 IzzyOnDroid is the fastest F-Droid–compatible repository. Requirements:
 
-- [ ] Signed release APKs (no debug keystore) attached to GitHub Releases
-- [ ] Unique `applicationId` (e.g. `com.batuhantrkgl.ghostty`) so it does not collide with `com.termux`
-- [ ] Fastlane metadata present (`fastlane/metadata/android/en-US/` — staged in this repo under `fastlane/metadata/android/en-US/` for Ghostty)
+- [x] Signed release APKs (no debug keystore) attached to GitHub Releases (`arm64-v8a`, `armeabi-v7a`, `x86_64`)
+- [x] Unique `applicationId` (`com.batuhantrkgl.ghostty`) so it does not collide with `com.termux`
+- [x] Fastlane metadata present (`fastlane/metadata/android/en-US/` — staged in this repo under `fastlane/metadata/android/en-US/` for Ghostty)
 - [ ] At least 2 phone screenshots in `fastlane/metadata/android/en-US/images/phoneScreenshots/`
 - [ ] Open a submission request at `https://gitlab.com/IzzyOnDroid/repo/-/issues` with the GitHub release URL and package name
 
@@ -59,9 +59,9 @@ IzzyOnDroid is the fastest F-Droid–compatible repository. Requirements:
 F-Droid builds everything from source on its own infrastructure:
 
 - [ ] Dedicated full-source repo (or reproducible patch application inside `fdroiddata` recipe)
-- [ ] Unique `applicationId` (`com.batuhantrkgl.ghostty`)
-- [ ] Build `libghostty-vt.a` from pinned Ghostty source commit using Zig + NDK during F-Droid's build (no prebuilt `.a` blobs)
-- [ ] Remove `testkey_untrusted.jks` from release signing path (already handled by `app/build.gradle`)
+- [x] Unique `applicationId` (`com.batuhantrkgl.ghostty`)
+- [x] Build `libghostty-vt.a` from pinned Ghostty source commit using Zig + NDK during CI build (`BUILD_LIBGHOSTTY_VT=1`)
+- [x] Remove `testkey_untrusted.jks` from release signing path (already handled by `app/build.gradle`)
 - [ ] Add `metadata/com.batuhantrkgl.ghostty.yml` PR to `https://gitlab.com/fdroid/fdroiddata`
 - [ ] Enable **Build tags** in Buildkite pipeline settings and replace `GITHUB_TOKEN` with a long-lived fine-grained PAT (`contents: write`)
 

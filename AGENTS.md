@@ -17,24 +17,31 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 ### New / Untracked Files
 - `terminal-emulator/src/main/cpp/CMakeLists.txt`
 - `terminal-emulator/src/main/cpp/ghostty_jni.cpp`
-- `terminal-emulator/src/main/cpp/third_party/ghostty-vt/{arm64-v8a,x86_64}/`
+- `terminal-emulator/src/main/cpp/third_party/ghostty-vt/{arm64-v8a,armeabi-v7a,x86_64}/`
 - `terminal-emulator/src/main/java/com/termux/terminal/GhosttyNative.java`
 - `terminal-emulator/src/main/java/com/termux/terminal/GhosttyTerminalBackend.java`
 - `terminal-emulator/src/main/java/com/termux/terminal/GhosttyKeyMapper.java`
 - `terminal-view/src/main/java/com/termux/view/ITerminalRenderer.java`
 - `terminal-view/src/main/java/com/termux/view/GhosttyCanvasRenderer.java`
 - `app/src/main/cpp/dpkg_ghostty.c`
+- `app/src/main/cpp/ghostty_api.c`
 - `app/src/main/cpp/ghostty_compat.c`
+- `app/src/main/java/com/termux/app/ghostty/GhosttyApiProtocol.java`
+- `app/src/main/java/com/termux/app/ghostty/GhosttyApiSocketServer.java`
+- `app/src/main/java/com/termux/app/ghostty/GhosttyBootRunner.java`
 - `app/src/main/java/com/termux/app/ghostty/GhosttyConfig.java`
 - `app/src/main/java/com/termux/app/ghostty/GhosttyConfigWriter.java`
 - `app/src/main/java/com/termux/app/ghostty/GhosttyNotificationHelper.java`
 - `app/src/main/java/com/termux/app/ghostty/GhosttySettingsBottomSheetDialog.java`
+- `app/src/main/java/com/termux/app/ghostty/GhosttyShortcutWidgetProvider.java`
 - `app/src/main/java/com/termux/app/BootstrapBottomSheetDialog.java`
 - `app/src/main/res/layout/dialog_ghostty_settings_bottom_sheet.xml`
+- `app/src/main/res/layout/widget_ghostty_shortcuts.xml`
+- `app/src/main/res/xml/ghostty_shortcut_widget_info.xml`
 - `app/src/test/java/com/termux/app/GhosttyClonePathTest.java`
-- `app/src/test/java/com/termux/app/ghostty/{GhosttyConfigTest,GhosttyConfigExtendedTest,GhosttyConfigWriterTest,GhosttyNotificationHelperTest}.java`
+- `app/src/test/java/com/termux/app/ghostty/{GhosttyApiProtocolTest,GhosttyCompanionFeaturesTest,GhosttyConfigTest,GhosttyConfigExtendedTest,GhosttyConfigWriterTest,GhosttyNotificationHelperTest}.java`
 - `terminal-emulator/src/test/java/com/termux/terminal/{GhosttyKeyMapperTest,GhosttyNativeAndBackendTest,GhosttyUrlAndScrollbarTest}.java`
-- `.buildkite/pipeline.yml`, `tools/ci_build.sh`, `tools/test_dpkg_ghostty.sh`, `tools/test_ghostty_compat.sh`
+- `.buildkite/pipeline.yml`, `tools/ci_build.sh`, `tools/test_dpkg_ghostty.sh`, `tools/test_ghostty_compat.sh`, `tools/test_ghostty_api.sh`
 - `app/src/main/assets/ghostty/themes/*`
 - `app/src/main/res/layout/dialog_bootstrap_bottom_sheet.xml`
 - `app/src/main/res/drawable/{bg_*,ic_tabler_*}.xml`
@@ -44,6 +51,7 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 ### Upstream Files Modified
 - `gradle.properties`, `app/build.gradle`, `terminal-emulator/build.gradle`, `termux-shared/build.gradle`
 - `app/src/main/res/values/strings.xml`, `app/src/main/res/layout/activity_termux.xml`, launcher mipmaps/icons
+- `app/src/main/AndroidManifest.xml`, `app/src/main/java/com/termux/app/TermuxActivity.java`, `app/src/main/java/com/termux/app/TermuxApplication.java`, `app/src/main/java/com/termux/app/event/SystemEventReceiver.java`
 - `app/src/main/java/com/termux/app/TermuxInstaller.java`
 - `app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java`
 - `app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java`
@@ -59,20 +67,21 @@ Instructions for AI coding agents working in this repository. Read [ARCHITECTURE
 ## Environment & Build Caveats
 
 - **ARM64 Termux host**: If running directly on Android/Termux, check installed tools first (`java`, `gradle`, `cmake`, `ninja`, `zig`, `ANDROID_HOME`). The x86_64 Linux Zig `0.17.0` and NDK `27.3.13750724` toolchains will **not** execute natively on ARM64.
-- **Prebuilt native libs**: Both `arm64-v8a` and `x86_64` `libghostty-vt.a` binaries are already committed under `terminal-emulator/src/main/cpp/third_party/ghostty-vt/`. Do not delete or overwrite them unless rebuilding both ABIs together.
+- **Prebuilt / CI native libs**: CI builds `libghostty-vt.a` from source for `arm64-v8a`, `armeabi-v7a`, and `x86_64` via `tools/build_libghostty_vt_ci.sh` (`BUILD_LIBGHOSTTY_VT=1` by default). Keep all 3 ABIs in parity.
 - **Target API constraints**: `minSdkVersion 24`, `targetSdkVersion 28`, `compileSdkVersion 36`, `ndkVersion 27.3.13750724`.
 
 ## Standard Verification Commands (on an Android SDK host)
 
 ```sh
-# C compatibility test suites
+# C compatibility & API IPC test suites
 bash tools/test_dpkg_ghostty.sh
 bash tools/test_ghostty_compat.sh
+bash tools/test_ghostty_api.sh
 
-# JVM unit tests (182 Ghostty tests across all 3 modules)
+# JVM unit tests (193 Ghostty tests across all 3 modules)
 ./gradlew :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest
 
-# Debug APK build (split ABIs: arm64-v8a, x86_64)
+# Debug APK build (split ABIs: arm64-v8a, armeabi-v7a, x86_64)
 ./gradlew :app:assembleDebug
 
 # Clone package build alongside stock Termux

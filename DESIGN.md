@@ -23,7 +23,7 @@ This document defines the visual, configuration, theming, and interaction design
   1. User themes dir (`$XDG_CONFIG_HOME/ghostty/themes/<name>` or `$HOME/.config/ghostty/themes/<name>`)
   2. Bundled APK assets (`assets/ghostty/themes/<name>`)
   - Theme names containing `..`, `/`, or `\` are rejected to prevent path traversal.
-- **Merge precedence**: Theme values load first; explicit keys in `config` override theme values.
+- **Merge precedence**: `~/.termux/colors.properties` (if present) supplies base colors (`background`, `foreground`, `cursor`, `color0`..`color255`); Ghostty theme values and explicit keys in `config` override them.
 - **Dark/light theme syntax**: Supports Ghostty theme resolution with `isDarkMode` context from `Configuration.UI_MODE_NIGHT_MASK`.
 
 ### Supported Config Keys
@@ -81,8 +81,13 @@ First-run setup replaces raw blocking progress dialogs with a non-dismissible 2-
 ## Live Ghostty Settings & Theme Picker (`GhosttySettingsBottomSheetDialog`)
 
 - Opened by tapping the drawer's settings icon (long-press opens legacy `SettingsActivity`).
-- Controls: horizontal theme strip (all 8 bundled + custom `~/.config/ghostty/themes/` entries with bg/fg color swatches), font size slider (`8`–`28` pt), background opacity slider (`30%`–`100%`), cursor style selector (`Block`/`Bar`/`Underline`), Cursor Blink toggle, Copy-on-Select toggle, **Edit Config** (launches `${EDITOR:-nano}`), and **Termux Settings**.
+- Controls: horizontal theme strip (all 8 bundled + custom `~/.config/ghostty/themes/` entries with bg/fg color swatches), font size slider (`8`–`28` pt), background opacity slider (`30%`–`100%`), cursor style selector (`Block`/`Bar`/`Underline`), font family selector (`Mono`/`Sans`/`Serif`, while `~/.termux/font.ttf` takes precedence if present), Cursor Blink toggle, Copy-on-Select toggle, **Run `~/.termux/boot` on Startup** toggle (default off), **Edit Config** (launches `${EDITOR:-nano}`), and **Termux Settings**.
 - Persists changes in place via `GhosttyConfigWriter` and reloads immediately via `checkForFontAndColors()`.
+- **Built-in Companion Features**:
+  - **Core `Termux:API` CLI** (`$PREFIX/bin/termux-{api-status,clipboard-get,clipboard-set,toast,vibrate,notification,notification-remove,battery-status,volume,brightness,open-url,share}` backed by `libghostty-api.so` + `@<pkg>.api`).
+  - **Shortcut Widget** (`GhosttyShortcutWidgetProvider`, 5 rows from `~/.shortcuts/` and `~/.shortcuts/tasks/` with refresh button).
+  - **Boot Scripts** (`GhosttyBootRunner`, runs sorted executable files in `~/.termux/boot/` when enabled).
+  - **Style fallback**: Long-press "Style" opens Ghostty Settings instead of a dead F-Droid URL when `Termux:Styling` isn't installed.
 
 ## Notification Design (`GhosttyNotificationHelper`)
 

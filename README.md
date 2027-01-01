@@ -6,9 +6,9 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Build status](https://badge.buildkite.com/39d9cd5e777528030537c8c688f47257f70d375959e75632e2.svg?branch=main)](https://buildkite.com/batuhantrkgl/ghostty-termux)
-[![Tests](https://img.shields.io/badge/tests-182%20JVM%20%2B%20C%20suites-brightgreen.svg)](https://buildkite.com/batuhantrkgl/ghostty-termux)
+[![Tests](https://img.shields.io/badge/tests-193%20JVM%20%2B%20C%20suites-brightgreen.svg)](https://buildkite.com/batuhantrkgl/ghostty-termux)
 [![Android API](https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84.svg?logo=android&logoColor=white)](https://developer.android.com)
-[![ABIs](https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20x86__64-7AA2F7.svg)](#downloads--releases)
+[![ABIs](https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20armeabi--v7a%20%7C%20x86__64-7AA2F7.svg)](#downloads--releases)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00.svg?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/batuhantrkgl)
 [![Obtainium](https://img.shields.io/badge/Get%20it%20on-Obtainium-8E44AD.svg?logo=android&logoColor=white)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/batuhantrkgl/ghostty-termux-patches)
 
@@ -36,6 +36,8 @@ This repo is a **lightweight patch & overlay** on top of upstream `termux/termux
 - **Upgraded Dual-Channel Notifications** — `"Ghostty Sessions"` (`InboxStyle`, TokyoNight `#7AA2F7` accent, **Wake Lock / New Session / Exit** actions) and `"Ghostty Alerts"` (rate-limited bell + background exit alerts).
 - **Clickable URLs & OSC Support** — single-tap `http://`/`https://` links, OSC 8 hyperlinks, OSC 52 clipboard writes, OSC 0 titles, OSC 7 cwd.
 - **OpenGL ES Renderer Foundation** — `GhosttyGlRenderer` & `GhosttyGlMath` ready alongside `GhosttyCanvasRenderer` with optional CRT scanline & phosphor glow shader uniforms.
+- **Built-in Companion Features (No Extra APKs)** — core `Termux:API` CLI commands (`clipboard-get`/`set`, `toast`, `vibrate`, `notification`, `notification-remove`, `battery-status`, `volume`, `brightness`, `open-url`, `share`, `api-status`) over an authenticated abstract Unix socket (`@com.batuhantrkgl.ghostty.api` + `libghostty-api.so`), opt-in `Termux:Boot` runner (`~/.termux/boot/`), home-screen `Termux:Widget` AppWidget (`~/.shortcuts/` & `~/.shortcuts/tasks/`), and `Termux:Styling` parity (font family picker + `~/.termux/colors.properties` base layer).
+- **Static Linux ELF Auto-`proot` & SSH Compatibility** — automatically wraps static Linux ELFs (e.g. `CGO_ENABLED=0` Go binaries like `bk`) with `proot` when installed (`PROOT_TMP_DIR`/`PROOT_LOADER`/`PROOT_LOADER_32`, synthesized `/etc/passwd`, `/etc/resolv.conf`, `/etc/ssl/certs/ca-certificates.crt`, `/dev/shm`; opt out with `GHOSTTY_NO_AUTO_PROOT=1`), restores `LD_PRELOAD`/`GHOSTTY_COMPAT_SO`/`HOME` for `sshd`/`sshd-session` login shells, maps missing Unix shebangs (`#!/usr/bin/env`), and excludes leaked `compiler-rt`/`emutls` exports (`-Wl,--exclude-libs,ALL`).
 
 ## Comparison: Ghostty (`ghostty-termux`) vs Stock Termux
 
@@ -53,8 +55,10 @@ This repo is a **lightweight patch & overlay** on top of upstream `termux/termux
 | **Context Menu ("More")** | ✅ Grouped dark Ghostty BottomSheet | Plain stock Android popup |
 | **Extra Keys Bar** | ✅ Flat borderless, live theme-synced | Fixed dark flat buttons |
 | **Notifications** | ✅ Dual channel, `InboxStyle`, New Session action, throttled bell alerts | Single line, 2 actions |
-| **Clone Package Support** | ✅ Full side-by-side (`com.batuhantrkgl.ghostty`): `libghostty-compat.so` shim, `dpkg-ghostty` (`$ORIGIN` `DT_RUNPATH` + 32 MiB text relocation), `termux-am-socket` `am` shim, no global `LD_LIBRARY_PATH` | Hardcoded `/data/data/com.termux` |
-| **Automated Tests** | **182 Ghostty JVM tests** + **18 `dpkg-ghostty` C tests** + **10 `ghostty-compat` test groups** | Upstream tests only |
+| **Clone Package Support** | ✅ Full side-by-side (`com.batuhantrkgl.ghostty`): `libghostty-compat.so` shim (shebang fallback, `sshd` env restore, static ELF auto-`proot`, `-Wl,--exclude-libs,ALL`), `dpkg-ghostty` (`$ORIGIN` `DT_RUNPATH` + 32 MiB text relocation), `termux-am-socket` `am` shim, default mirror symlink, no global `LD_LIBRARY_PATH` | Hardcoded `/data/data/com.termux` |
+| **Built-in Companion Features** | ✅ Core `Termux:API` IPC (`libghostty-api.so`), opt-in `Boot` (`~/.termux/boot/`), `Widget` (`~/.shortcuts/`), Font Family picker + `colors.properties` | Requires separate add-on APKs |
+| **ABIs** | `arm64-v8a`, `armeabi-v7a`, `x86_64` | `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` |
+| **Automated Tests** | **193 Ghostty JVM tests** + **18 `dpkg-ghostty` C tests** + **10+ `ghostty-compat` test groups** + **`ghostty-api` C IPC test** | Upstream tests only |
 
 ## Measured On-Device Performance
 
@@ -77,10 +81,10 @@ Measured live via `dumpsys gfxinfo`, `dumpsys meminfo`, and `top` on Android (AR
 
 | Channel | Status | Notes |
 |---|---|---|
-| **GitHub Releases** | ✅ Live | [`v0.5.5`](https://github.com/batuhantrkgl/ghostty-termux-patches/releases/latest) — signed side-by-side `com.batuhantrkgl.ghostty` APKs (`arm64-v8a` & `x86_64`) + `SHA256SUMS.txt` |
+| **GitHub Releases** | ✅ Live | [Latest release](https://github.com/batuhantrkgl/ghostty-termux-patches/releases/latest) — signed side-by-side `com.batuhantrkgl.ghostty` APKs (`arm64-v8a`, `armeabi-v7a`, & `x86_64`) + `SHA256SUMS.txt` |
 | **Obtainium** | ✅ Live | [1-tap add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/batuhantrkgl/ghostty-termux-patches) for automatic release updates |
-| **IzzyOnDroid** | Planned | Waiting on signed release keystore & side-by-side `applicationId` ([checklist](DISTRIBUTION.md)) |
-| **F-Droid** | Planned | Requires from-source `libghostty-vt` build & unique `applicationId` ([checklist](DISTRIBUTION.md)) |
+| **IzzyOnDroid** | Ready for submission | Signed release keystore & `com.batuhantrkgl.ghostty` APKs live ([checklist](DISTRIBUTION.md)) |
+| **F-Droid** | Planned | From-source `libghostty-vt` CI build already live; needs full-source packaging & long-lived PAT ([checklist](DISTRIBUTION.md)) |
 
 Tagged releases (`v*`) are built by **Buildkite** inside `ghcr.io/cirruslabs/android-sdk:35` and published to [GitHub Releases](https://github.com/batuhantrkgl/ghostty-termux-patches/releases).
 
@@ -99,14 +103,15 @@ git checkout "$(cat ../ghostty-termux-patches/BASE_COMMIT.txt)"
 git apply ../ghostty-termux-patches/ghostty-termux.patch
 cp -a ../ghostty-termux-patches/untracked/. .
 
-# Run C compatibility test suites (dpkg-ghostty + libghostty-compat.so)
+# Run C compatibility & API IPC test suites
 bash tools/test_dpkg_ghostty.sh
 bash tools/test_ghostty_compat.sh
+bash tools/test_ghostty_api.sh
 
-# Run all 182 Ghostty unit tests across all 3 modules
+# Run all 193 Ghostty unit tests across all 3 modules
 ./gradlew :terminal-emulator:testDebugUnitTest :terminal-view:testDebugUnitTest :app:testDebugUnitTest
 
-# Build debug APKs (arm64-v8a & x86_64)
+# Build debug APKs (arm64-v8a, armeabi-v7a, & x86_64)
 ./gradlew :app:assembleDebug
 
 # Optional: build as a side-by-side clone package
